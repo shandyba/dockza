@@ -7,6 +7,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-05
+
+### Changed
+
+- **Things used only by stopped containers can now be deleted.** An image, volume or network held by nothing running is removed together with those containers, after the dialog says which; before, any container using it blocked `d`.
+- **In the `d` dialog, `y` removes** a container or takes a stack down, and `v` still deletes its anonymous volumes; the `d` key in that dialog is gone.
+
+### Added
+
+- **A Cleanup view.** `6` lists what takes up disk, largest first, as free to delete, could be deleted or in use (with who holds it); mark across kinds and delete in one go, with what that really frees shown first.
+- **Delete anything the same way.** `d` works on every row and detail panel and shows what goes and what stays; an image with several tags can lose one at a time, and what can't go says why.
+- **Remove a container or stack with more.** `i` also removes its image if nothing else uses it, and `a` everything only it uses — volumes, networks, images.
+- **Marking and `D` work in every list.** `Space` and `a` mark rows in Stacks and Containers too, and `D` cleans up by kind: stopped stacks or containers, dangling or unused images, orphaned or unused networks.
+
 ## [0.4.0] - 2026-10-10
 
 ### Added
@@ -314,7 +328,8 @@ First public release on npm, as `docktui`.
 
 Releases 0.1.0 and 0.1.1 predate the fork and live in the upstream repository.
 
-[Unreleased]: https://github.com/shandyba/dockza/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/shandyba/dockza/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/shandyba/dockza/releases/tag/v0.5.0
 [0.4.0]: https://github.com/shandyba/dockza/releases/tag/v0.4.0
 [0.3.3]: https://github.com/shandyba/dockza/releases/tag/v0.3.3
 [0.3.2]: https://github.com/shandyba/dockza/releases/tag/v0.3.2
