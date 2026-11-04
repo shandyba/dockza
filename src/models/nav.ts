@@ -1,4 +1,4 @@
-export type ViewId = 'stacks' | 'containers' | 'images' | 'volumes' | 'networks';
+export type ViewId = 'stacks' | 'containers' | 'images' | 'volumes' | 'networks' | 'cleanup';
 
 /** Kinds of object a reference can point at: each one has a detail panel a link can open. */
 export type ResourceKind = 'container' | 'volume' | 'image' | 'network' | 'stack';

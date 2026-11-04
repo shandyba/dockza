@@ -2,6 +2,7 @@ import type blessed from 'neo-blessed';
 import type { ImageInfo, ImageUser } from '@models/docker';
 import type { PanelFocus, ResourceRef } from '@models/nav';
 import { t } from '@theme';
+import { inUseReason } from '@utils/deletion';
 import { dateTime, escapeTags, humanSizeMB, oneLine, relativeTime, shortId } from '@utils/format';
 import { imageLabel } from '@utils/nav-history';
 import { textOption, type CopyOption } from '@ui/copy-menu';
@@ -150,7 +151,9 @@ export class ImageDetail implements ResourceDetail<ImageInfo> {
   }
 
   private actionsLine(img: ImageInfo): string {
-    const remove = img.inUse ? t.faint('[d] Remove (in use)') : t.red('[d] Remove');
+    // Grey only where no dialog would open: with tags to spare, one can always go.
+    const why = img.tags.length > 1 ? null : inUseReason(img.users);
+    const remove = why ? t.faint(`[d] Remove (${safe(why)})`) : t.red('[d] Remove');
     return `  ${remove}  ${t.aqua('[y] Copy')}  ${t.comment('Esc close')}`;
   }
 }

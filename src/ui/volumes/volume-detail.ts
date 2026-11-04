@@ -2,6 +2,7 @@ import type blessed from 'neo-blessed';
 import type { VolumeInfo, VolumeUser } from '@models/docker';
 import type { PanelFocus, ResourceRef } from '@models/nav';
 import { t } from '@theme';
+import { inUseReason } from '@utils/deletion';
 import { dateTime, escapeTags, humanSizeMB, oneLine, relativeTime } from '@utils/format';
 import { unusedLabel } from '@utils/orphans';
 import { textOption, type CopyOption } from '@ui/copy-menu';
@@ -149,7 +150,8 @@ export class VolumeDetail implements ResourceDetail<VolumeInfo> {
   }
 
   private actionsLine(v: VolumeInfo): string {
-    const remove = v.inUse ? t.faint('[d] Remove (in use)') : t.red('[d] Remove');
+    const why = inUseReason(v.users);
+    const remove = why ? t.faint(`[d] Remove (${safe(why)})`) : t.red('[d] Remove');
     return `  ${remove}  ${t.aqua('[y] Copy')}  ${t.comment('Esc close')}`;
   }
 }

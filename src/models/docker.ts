@@ -199,6 +199,108 @@ export interface NetworkInfo {
   orphaned?: boolean;
 }
 
+/**
+ * Every listing, joined: what a deletion has to look at to know what else it touches. App builds it
+ * and pushes it into each tab.
+ */
+export interface DeleteWorld {
+  containers: ContainerInfo[];
+  images: ImageInfo[];
+  volumes: VolumeInfo[];
+  networks: NetworkInfo[];
+  /** What the disk figures are read from, once the daemon has said. */
+  disk?: DiskModel;
+}
+
+/** Listings besides a tab's own that a mutation changes: a stack's `down` removes its networks too. */
+export interface AlsoChanges {
+  containers?: boolean;
+  images?: boolean;
+  volumes?: boolean;
+  networks?: boolean;
+}
+
+/** An image as `/system/df` counts it. */
+export interface DiskImage {
+  id: string;
+  /** Empty when it has none. Classic store only: a legacy build's parent, which can't go first. */
+  parentId: string;
+  sizeBytes: number;
+  /** Bytes in layers other images hold too. */
+  sharedBytes: number;
+  /** Containers using it, those the container listing hides included. */
+  containers: number;
+}
+
+/** A container as `/system/df` counts it. The listing can leave some out: see `hiddenContainers`. */
+export interface DiskContainer {
+  id: string;
+  name: string;
+  imageId: string;
+  /** Its writable layer. */
+  rwBytes: number;
+  /** The volumes it mounts, by name. */
+  volumes: string[];
+  /** The networks it is on, by name. */
+  networks: string[];
+}
+
+export interface DiskVolume {
+  name: string;
+  /** Null when the daemon doesn't know: a volume on a non-local driver. */
+  sizeBytes: number | null;
+  /** Containers mounting it, those the container listing hides included. Null when unknown. */
+  refCount: number | null;
+}
+
+export interface DiskCacheRecord {
+  id: string;
+  sizeBytes: number;
+  /** An image holds its layers: no prune takes it until that image is gone. */
+  shared: boolean;
+  /** A build is using it. */
+  inUse: boolean;
+}
+
+/** What the daemon says takes up the disk. */
+export interface DiskUsage {
+  layersBytes: number;
+  images: DiskImage[];
+  containers: DiskContainer[];
+  volumes: DiskVolume[];
+  cache: DiskCacheRecord[];
+}
+
+/** How an image comes back once it's gone. */
+export type ImageRecovery = 'pull' | 'rebuild';
+
+/** What an image's inspect and history say about its bytes. */
+export interface ImageLayers {
+  /** Its layers by diff ID, oldest first. */
+  layers: string[];
+  /** Its history's non-zero sizes, oldest first. Row for row with `layers` only when as many. */
+  sizes: number[];
+  recover: ImageRecovery;
+}
+
+/** The disk figures' inputs, indexed: built by `diskModel`, read by `reclaim`. */
+export interface DiskModel {
+  usage: DiskUsage;
+  /** The images it counted, by ID. */
+  images: Map<string, DiskImage>;
+  /** Layer diff ID to the images holding it. Empty until every image's layers are known. */
+  holders: Map<string, string[]>;
+  /** A layer's estimated bytes, for a layer more than one image holds. */
+  weights: Map<string, number>;
+  layersOf: Map<string, ImageLayers>;
+  /** Every image's layers are known, so what a layer's holders are can be trusted. */
+  complete: boolean;
+  /** Bytes in build cache records an image still holds. */
+  heldByCache: number;
+  /** Bytes in build cache records nothing holds: what a prune takes. */
+  cacheFree: number;
+}
+
 export interface ContainerStats {
   cpuPercent: number;
   memUsageMB: number;

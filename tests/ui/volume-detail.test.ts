@@ -105,13 +105,24 @@ describe('Volumes: the detail panel over the list', () => {
     expect(opened).toHaveLength(1);
   });
 
-  it('d on an in-use volume says why and keeps the panel open', () => {
+  it('d on a volume a running container uses says why and keeps the panel open', () => {
+    const running = { ...pgdata.users[0], status: 'running' as const };
+    tab.setData([orphan, { ...pgdata, users: [running] }]);
     press(screen, KEY.down);
     press(screen, KEY.enter);
     press(screen, 'd');
-    expect(errors).toEqual(['Volume in use — cannot delete']);
+    expect(errors).toEqual(['Cannot delete db-pr02_pgdata: in use by running db-pr02']);
     expect(tab.isOverlayOpen()).toBe(true);
     expect(tab.isInert()).toBe(false);
+  });
+
+  it('d on a volume only a stopped container uses offers to take it along', () => {
+    press(screen, KEY.down);
+    press(screen, KEY.enter);
+    press(screen, 'd');
+    expect(errors).toEqual([]);
+    expect(tab.isInert()).toBe(true);
+    expect(String((tab as any).confirmDialog.box.getText())).toContain('Remove with 1 stopped container');
   });
 
   it('d on an unused volume closes the panel (a history step), then asks', () => {

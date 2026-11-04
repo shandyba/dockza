@@ -10,6 +10,8 @@ export interface ViewCounts {
   images: number;
   volumes: number;
   networks: number;
+  /** What could be reclaimed, as a size: this one's about bytes, not rows. */
+  cleanup: string;
 }
 
 interface ViewSpec {
@@ -25,6 +27,7 @@ const VIEWS: ViewSpec[] = [
   { id: 'images', label: 'Images', icon: '◩', key: '3' },
   { id: 'volumes', label: 'Volumes', icon: '◪', key: '4' },
   { id: 'networks', label: 'Networks', icon: '◫', key: '5' },
+  { id: 'cleanup', label: 'Cleanup', icon: '◨', key: '6' },
 ];
 
 export const RAIL_WIDTH = 28;
@@ -42,7 +45,7 @@ export class SideRail {
   readonly box: blessed.Widgets.BoxElement;
 
   private activeView: ViewId = 'stacks';
-  private counts: ViewCounts = { stacks: 0, containers: 0, images: 0, volumes: 0, networks: 0 };
+  private counts: ViewCounts = { stacks: 0, containers: 0, images: 0, volumes: 0, networks: 0, cleanup: '—' };
   private stacks: Stack[] = [];
   private clickable: ClickableLine[] = [];
 

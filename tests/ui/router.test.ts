@@ -24,6 +24,7 @@ class FakeTab implements ViewTab {
   }
   showLoading(): void {}
   redraw(): void {}
+  setWorld(): void {}
   location(): Location {
     return {
       view: this.view,
@@ -81,6 +82,7 @@ describe('Router', () => {
       images: new FakeTab('images'),
       volumes: new FakeTab('volumes'),
       networks: new FakeTab('networks'),
+      cleanup: new FakeTab('cleanup'),
     };
     tabs.containers.rows = ['c1', 'c2'];
     tabs.volumes.rows = ['v1', 'v2'];

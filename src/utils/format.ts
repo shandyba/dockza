@@ -3,6 +3,24 @@ import relativeTimePlugin from 'dayjs/plugin/relativeTime';
 
 dayjs.extend(relativeTimePlugin);
 
+/** `1 volume`, `3 volumes`, `1,024 chars`. */
+export function plural(n: number, noun: string): string {
+  return `${n.toLocaleString('en-US')} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/** The first few names, then how many more: `a, b, c and 2 more`. */
+export function nameList(names: string[], max = 3): string {
+  if (names.length <= max) {
+    return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  }
+  return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+}
+
+/** What went wrong, from anything thrown. */
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export function humanUptime(startedAt: Date): string {
   const totalSeconds = Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 1000));
   const days = Math.floor(totalSeconds / 86400);
@@ -19,6 +37,16 @@ export function humanUptime(startedAt: Date): string {
 export function humanSizeMB(mb: number): string {
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GiB`;
   return `${Math.round(mb)} MiB`;
+}
+
+/** `512 B`, `52 KiB`, `433 MiB`, `1.8 GiB`. For what `humanSizeMB` would round to `0 MiB`. */
+export function humanBytes(bytes: number): string {
+  const kib = 1024;
+  const b = Math.max(0, bytes);
+  if (b >= kib * kib * kib) return `${(b / kib / kib / kib).toFixed(1)} GiB`;
+  if (b >= kib * kib) return `${Math.round(b / kib / kib)} MiB`;
+  if (b >= kib) return `${Math.round(b / kib)} KiB`;
+  return `${Math.round(b)} B`;
 }
 
 export function relativeTime(date: Date): string {

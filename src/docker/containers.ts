@@ -248,13 +248,17 @@ export async function killContainer(id: string): Promise<void> {
   }
 }
 
-/** `docker rm -f`; with `volumes`, `-v` too: its anonymous volumes go with it (named ones never do). */
+/**
+ * `docker rm -f`; with `volumes`, `-v` too: its anonymous volumes go with it (named ones never do).
+ * With `force: false` the daemon refuses a running one, so acting on a poll that said it was stopped
+ * can't kill a container started since.
+ */
 export async function removeContainer(
   id: string,
-  { volumes = false }: { volumes?: boolean } = {},
+  { volumes = false, force = true }: { volumes?: boolean; force?: boolean } = {},
 ): Promise<void> {
   try {
-    await dockerode.getContainer(id).remove({ force: true, v: volumes });
+    await dockerode.getContainer(id).remove({ force, v: volumes });
   } catch (err) {
     throw new Error(`Failed to remove container ${id}: ${err instanceof Error ? err.message : String(err)}`);
   }

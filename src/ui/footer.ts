@@ -15,6 +15,7 @@ export type FooterContext =
   | 'images'
   | 'volumes'
   | 'networks'
+  | 'cleanup'
   | 'detail'
   | 'volume-detail'
   | 'image-detail'
@@ -39,142 +40,102 @@ export const BACK: Hint = { key: '[ ]', verb: 'back/fwd' };
 const FILTER: Hint = { key: '/', verb: 'filter' };
 const UNFILTER: Hint = { key: 'Esc', verb: 'unfilter' };
 const DELETE: Hint = { key: 'd', verb: 'delete' };
+const CLEAN_UP: Hint = { key: 'D', verb: 'clean up' };
 const MARK: Hint = { key: 'Space', verb: 'mark' };
+const CONTROL: Hint = { key: 's/r/k', verb: 'ctrl' };
+const HELP: Hint = { key: 'h', verb: 'help' };
 const MARK_ALL: Hint = { key: 'a', verb: 'all' };
 const UNMARK: Hint = { key: 'Esc', verb: 'unmark' };
+
+/** What every list ends in: the same keys for the same things, in every view. */
+const LIST_KEYS: Hint[] = [DELETE, CLEAN_UP, MARK, FILTER, BACK, HELP];
 
 /** Over a detail panel with no section selected. */
 const RESOURCE_DETAIL: Hint[] = [
   { key: 'Tab', verb: 'section' },
   { key: 'y', verb: 'copy' },
-  { key: 'd', verb: 'delete' },
+  DELETE,
   { key: '↑↓', verb: 'scroll' },
   { key: 'Esc', verb: 'close' },
   BACK,
+];
+
+const RESOURCE_LIST: Hint[] = [
+  { key: '↑↓', verb: 'nav' },
+  { key: '↵', verb: 'detail' },
+  ...LIST_KEYS,
+  { key: 'q', verb: 'quit' },
 ];
 
 const HINTS: Record<FooterContext, Hint[]> = {
   global: [
     { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'select' },
-    { key: '1-5', verb: 'view' },
+    { key: '1-6', verb: 'view' },
     FILTER,
     BACK,
-    { key: 'h', verb: 'help' },
+    HELP,
     { key: 'q', verb: 'quit' },
   ],
-  'stacks-tree-stack': [
-    { key: '↑↓', verb: 'nav' },
-    { key: '↵', verb: 'detail' },
-    { key: '→←', verb: 'expand' },
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
-    { key: 'q', verb: 'quit' },
-  ],
+  'stacks-tree-stack': [{ key: '↵', verb: 'detail' }, { key: '→←', verb: 'expand' }, ...LIST_KEYS],
   'stacks-tree-stack-live': [
-    { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'detail' },
-    { key: 's', verb: 'stop' },
-    { key: 'r', verb: 'restart' },
-    { key: 'k', verb: 'kill' },
-    { key: 'd', verb: 'down' },
+    CONTROL,
     { key: '→←', verb: 'expand' },
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
+    ...LIST_KEYS,
   ],
   'stacks-tree-stack-stopped': [
-    { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'detail' },
     { key: 'S', verb: 'start' },
-    { key: 'd', verb: 'down' },
     { key: '→←', verb: 'expand' },
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
+    ...LIST_KEYS,
   ],
   'stacks-tree-running': [
-    { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'detail' },
     { key: 'l', verb: 'logs' },
     { key: 'x', verb: 'shell' },
-    { key: 's', verb: 'stop' },
-    { key: 'r', verb: 'restart' },
-    { key: 'k', verb: 'kill' },
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
+    CONTROL,
+    ...LIST_KEYS,
   ],
   'stacks-tree-stopped': [
-    { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'detail' },
     { key: 'l', verb: 'logs' },
     { key: 'S', verb: 'start' },
-    { key: 'd', verb: 'remove' },
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
+    ...LIST_KEYS,
   ],
   'containers-running': [
-    { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'detail' },
     { key: 'l', verb: 'logs' },
     { key: 'x', verb: 'shell' },
-    { key: 's', verb: 'stop' },
-    { key: 'r', verb: 'restart' },
-    { key: 'k', verb: 'kill' },
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
+    CONTROL,
+    ...LIST_KEYS,
   ],
   'containers-stopped': [
-    { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'detail' },
     { key: 'l', verb: 'logs' },
     { key: 'S', verb: 'start' },
-    { key: 'd', verb: 'remove' },
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
+    ...LIST_KEYS,
   ],
   'containers-empty': [
     { key: '↑↓', verb: 'nav' },
-    { key: '1-5', verb: 'view' },
+    { key: '1-6', verb: 'view' },
     FILTER,
     BACK,
-    { key: 'h', verb: 'help' },
+    HELP,
     { key: 'q', verb: 'quit' },
   ],
-  images: [
-    { key: '↑↓', verb: 'nav' },
+  images: RESOURCE_LIST,
+  volumes: RESOURCE_LIST,
+  networks: RESOURCE_LIST,
+  // `D` is left out: this view is what it would clean up towards, and says so if pressed.
+  cleanup: [
     { key: '↵', verb: 'detail' },
+    { key: '→←', verb: 'expand' },
     DELETE,
     MARK,
     FILTER,
     BACK,
-    { key: 'h', verb: 'help' },
-    { key: 'q', verb: 'quit' },
-  ],
-  volumes: [
-    { key: '↑↓', verb: 'nav' },
-    { key: '↵', verb: 'detail' },
-    DELETE,
-    { key: 'D', verb: 'clean up' },
-    MARK,
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
-    { key: 'q', verb: 'quit' },
-  ],
-  networks: [
-    { key: '↑↓', verb: 'nav' },
-    { key: '↵', verb: 'detail' },
-    DELETE,
-    MARK,
-    FILTER,
-    BACK,
-    { key: 'h', verb: 'help' },
+    HELP,
     { key: 'q', verb: 'quit' },
   ],
   detail: [
@@ -182,7 +143,8 @@ const HINTS: Record<FooterContext, Hint[]> = {
     { key: 'e', verb: 'env' },
     { key: 'y', verb: 'copy' },
     { key: 'l', verb: 'logs' },
-    { key: 's/r/k', verb: 'ctrl' },
+    CONTROL,
+    DELETE,
     { key: '↑↓', verb: 'scroll' },
     { key: 'Esc', verb: 'close' },
     BACK,
@@ -193,8 +155,8 @@ const HINTS: Record<FooterContext, Hint[]> = {
   'stack-detail': [
     { key: 'Tab', verb: 'section' },
     { key: 'y', verb: 'copy' },
-    { key: 's/r/k', verb: 'ctrl' },
-    { key: 'd', verb: 'down' },
+    CONTROL,
+    DELETE,
     { key: '↑↓', verb: 'scroll' },
     { key: 'Esc', verb: 'close' },
     BACK,
@@ -227,11 +189,13 @@ export function filteredHints(context: FooterContext): Hint[] {
 
 /**
  * A list's hints with rows marked: `d` says how many it takes, `a` marks or unmarks every row shown,
- * and Esc unmarks once no filter is left for it to clear first.
+ * and Esc unmarks once no filter is left for it to clear first. A list with no rows shown still has
+ * its marks, so `d` comes first there.
  */
 export function markedHints(hints: FooterHints, marked: number, filtered: boolean): Hint[] {
   const base = typeof hints === 'string' ? HINTS[hints] : hints;
-  const out = base.map((h) => (h === DELETE ? { key: 'd', verb: `delete ${marked}` } : h));
+  const del: Hint = { key: 'd', verb: `delete ${marked}` };
+  const out = base.includes(DELETE) ? base.map((h) => (h === DELETE ? del : h)) : [del, ...base];
   const at = out.indexOf(MARK);
   if (at < 0) return out;
   return [...out.slice(0, at + 1), MARK_ALL, ...(filtered ? [] : [UNMARK]), ...out.slice(at + 1)];

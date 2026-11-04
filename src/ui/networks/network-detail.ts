@@ -2,6 +2,7 @@ import type blessed from 'neo-blessed';
 import type { NetworkInfo, NetworkUser } from '@models/docker';
 import type { PanelFocus, ResourceRef } from '@models/nav';
 import { t } from '@theme';
+import { inUseReason } from '@utils/deletion';
 import { dateTime, escapeTags, oneLine, relativeTime, shortId } from '@utils/format';
 import { unusedLabel } from '@utils/orphans';
 import { textOption, type CopyOption } from '@ui/copy-menu';
@@ -160,8 +161,8 @@ export class NetworkDetail implements ResourceDetail<NetworkInfo> {
   }
 
   private actionsLine(net: NetworkInfo): string {
-    const why = net.builtin ? 'built-in' : net.inUse ? 'in use' : null;
-    const remove = why ? t.faint(`[d] Remove (${why})`) : t.red('[d] Remove');
+    const why = net.builtin ? 'built-in' : inUseReason(net.users);
+    const remove = why ? t.faint(`[d] Remove (${safe(why)})`) : t.red('[d] Remove');
     return `  ${remove}  ${t.aqua('[y] Copy')}  ${t.comment('Esc close')}`;
   }
 }

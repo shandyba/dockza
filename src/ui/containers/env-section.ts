@@ -6,6 +6,7 @@ import {
   escapeTags,
   fitWidth,
   oneLine,
+  plural,
   textWidth,
   wrapLine,
 } from '@utils/format';
@@ -25,8 +26,6 @@ interface Piece {
   offset: number | null;
 }
 
-const plural = (n: number, word: string): string =>
-  `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 const chars = (s: string): string => plural([...s].length, 'char');
 
 /**

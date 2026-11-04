@@ -6,7 +6,6 @@ import {
   groupIntoStacks,
   serviceContainers,
   stackCompose,
-  stackDownPlan,
   stackResources,
   startWaves,
 } from '@utils/stacks';
@@ -258,36 +257,5 @@ describe('stackResources', () => {
     const own = stackResources({ id: 'p' }, all);
     expect(own.volumes.map((v) => v.name)).toEqual(['p_data']);
     expect(own.networks.map((n) => n.name)).toEqual(['p_default', 'p_back']);
-  });
-});
-
-describe('stackDownPlan', () => {
-  const ANON = 'e'.repeat(64);
-  const db = {
-    ...service('db'),
-    mounts: [{ type: 'volume' as const, name: ANON, source: '', destination: '/d', mode: '', rw: true }],
-  };
-  const api = service('api', ['db']);
-  const outsider = container({ id: 'c-out', name: 'outsider' });
-  const userOf = (c: ContainerInfo) => ({ id: c.id, name: c.name, status: c.status, exitCode: 0 });
-
-  it('removes every container and its own networks and volumes; keeps what others use', () => {
-    const [stack] = groupIntoStacks([db, api]);
-    const plan = stackDownPlan(stack, {
-      volumes: [
-        makeVolume('p_data', { stack: 'p', users: [{ ...userOf(db), destination: '/x', rw: true }] }),
-        makeVolume('p_cache', { stack: 'p' }),
-        makeVolume('p_shared', { stack: 'p', users: [{ ...userOf(outsider), destination: '/y', rw: true }] }),
-      ],
-      networks: [
-        makeNetwork('p_default', { users: [{ ...userOf(db), ip: '', aliases: [] }] }),
-        makeNetwork('p_front', { stack: 'p', users: [{ ...userOf(outsider), ip: '', aliases: [] }] }),
-      ],
-    });
-    expect(plan.containers.map((c) => c.name).sort()).toEqual(['p-api-1', 'p-db-1']);
-    expect(plan.networks.map((n) => n.name)).toEqual(['p_default']);
-    expect(plan.volumes.map((v) => v.name)).toEqual(['p_data', 'p_cache']);
-    expect(plan.anonymous).toEqual([ANON]);
-    expect(plan.shared).toBe(2);
   });
 });

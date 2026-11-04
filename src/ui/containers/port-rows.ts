@@ -1,10 +1,9 @@
 import type { PortInfo } from '@models/docker';
 import { t } from '@theme';
+import { plural } from '@utils/format';
 import { portSpec, portUrl } from '@utils/ports';
 import { textOption, type CopyOption } from '@ui/copy-menu';
 import type { RefSectionSpec } from '@ui/detail/ref-section';
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** The host side of a binding: `127.0.0.1:18080`, `[::]:8080`, or `—` when it isn't published. */
 function hostSide(p: PortInfo): string {

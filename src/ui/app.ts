@@ -1,12 +1,25 @@
 import blessed from 'neo-blessed';
 import { getDockerSocketLabel, getDockerVersion } from '@docker/client';
 import { listContainers, fetchStats } from '@docker/containers';
-import { inspectImage, listImages } from '@docker/images';
+import { readDiskUsage } from '@docker/disk';
+import { inspectImage, listImages, readImageLayers } from '@docker/images';
 import { listVolumes } from '@docker/volumes';
 import { listNetworks } from '@docker/networks';
-import type { ContainerInfo, ImageInfo, NetworkInfo, VolumeInfo } from '@models/docker';
+import type {
+  ContainerInfo,
+  DeleteWorld,
+  DiskModel,
+  DiskUsage,
+  ImageInfo,
+  ImageLayers,
+  NetworkInfo,
+  VolumeInfo,
+} from '@models/docker';
 import type { ResourceRef, ViewId } from '@models/nav';
+import { classifyCleanup, type CleanupReport } from '@utils/cleanup';
 import { withLinks } from '@utils/container-links';
+import { diskModel, reclaimLabel, withVolumeSizes } from '@utils/disk-usage';
+import { errorMessage } from '@utils/format';
 import { withImageUsers } from '@utils/image-users';
 import { describeRef, viewForRef } from '@utils/nav-history';
 import { withNetworkUsers } from '@utils/network-users';
@@ -16,7 +29,7 @@ import { imagesToInspect, withProvenance } from '@utils/provenance';
 import { groupIntoStacks, type Stack } from '@utils/stacks';
 import { withUsers } from '@utils/volume-users';
 import { isActive } from '@utils/status';
-import { RefreshGate } from '@utils/refresh-gate';
+import { RefreshGate, runWithGates } from '@utils/refresh-gate';
 import { TopBar } from '@ui/top-bar';
 import { Footer } from '@ui/footer';
 import { SideRail, RAIL_WIDTH } from '@ui/side-rail';
@@ -29,10 +42,9 @@ import { ContainersTab } from '@ui/containers/containers-tab';
 import { ImagesTab } from '@ui/images/images-tab';
 import { VolumesTab } from '@ui/volumes/volumes-tab';
 import { NetworksTab } from '@ui/networks/networks-tab';
+import { CleanupTab } from '@ui/cleanup/cleanup-tab';
 
-const VIEW_ORDER: ViewId[] = ['stacks', 'containers', 'images', 'volumes', 'networks'];
-
-const msgOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const VIEW_ORDER: ViewId[] = ['stacks', 'containers', 'images', 'volumes', 'networks', 'cleanup'];
 
 export class App {
   private screen: blessed.Widgets.Screen;
@@ -46,6 +58,7 @@ export class App {
   private imagesTab: ImagesTab;
   private volumesTab: VolumesTab;
   private networksTab: NetworksTab;
+  private cleanupTab: CleanupTab;
   private readonly tabs: Record<ViewId, ViewTab>;
   private readonly router: Router;
 
@@ -61,12 +74,22 @@ export class App {
   private volumes: VolumeInfo[] | null = null;
   private networks: NetworkInfo[] | null = null;
   /** The volumes and networks as last pushed: joined with their users, orphans marked. */
+  private joinedImages: ImageInfo[] = [];
   private joinedVolumes: VolumeInfo[] = [];
   private joinedNetworks: NetworkInfo[] = [];
   /** No container listing yet: no project can be called empty. */
   private containersListed = false;
   /** Each inspected image's declared `VOLUME`s, by image ID: where anonymous volumes come from. */
   private readonly imageVolumes = new Map<string, string[]>();
+  /** What the daemon last said takes up the disk. A failed read keeps it, and says why here. */
+  private disk: DiskUsage | null = null;
+  private diskError: string | null = null;
+  private model: DiskModel | null = null;
+  /** Each read image's layers, by image ID: only read once the Cleanup view has been opened. */
+  private readonly imageLayers = new Map<string, ImageLayers>();
+  private layersWanted = false;
+  private readingLayers = false;
+  private report: CleanupReport | null = null;
   private aggregateStats: { cpuPercent: number; memUsageMB: number } | null = null;
 
   private pollTimers: NodeJS.Timeout[] = [];
@@ -77,12 +100,14 @@ export class App {
   private stopped = false;
 
   // One gate per listing so a mutation only invalidates the data it can affect — deleting an
-  // image must not force a `listVolumes()` (which pays for a `docker system df`), and a slow
-  // listing can no longer delay the others the way the old shared `allSettled` did.
+  // image must not force a `listVolumes()`, and a slow listing can no longer delay the others the
+  // way the old shared `allSettled` did. `docker system df` is slow enough to get its own: only the
+  // Cleanup view forces it, whose figures are the point; the rest settle on the next tick.
   private readonly containersGate = new RefreshGate((token) => this.fetchContainers(token));
   private readonly imagesGate = new RefreshGate((token) => this.fetchImages(token));
   private readonly volumesGate = new RefreshGate((token) => this.fetchVolumes(token));
   private readonly networksGate = new RefreshGate((token) => this.fetchNetworks(token));
+  private readonly diskGate = new RefreshGate((token) => this.fetchDisk(token));
 
   constructor() {
     this.screen = blessed.screen({
@@ -126,18 +151,27 @@ export class App {
       this.mutationRunner(this.networksGate),
       this.navFor('networks'),
     );
+    this.cleanupTab = new CleanupTab(
+      this.screen,
+      tabDims,
+      // A clean-up can touch every listing: all of them are read again, so no poll restores a row.
+      (action) => runWithGates(this.allGates(), action),
+      this.navFor('cleanup'),
+    );
     this.tabs = {
       stacks: this.stacksTab,
       containers: this.containersTab,
       images: this.imagesTab,
       volumes: this.volumesTab,
       networks: this.networksTab,
+      cleanup: this.cleanupTab,
     };
     this.router = new Router(
       this.tabs,
       {
         isInert: () => this.overlayOpen || this.router.activeTab().isInert(),
         onNavigated: (view) => {
+          if (view === 'cleanup') this.wantLayers();
           this.rail.setActiveView(view);
           this.syncFooter();
           this.render();
@@ -211,24 +245,23 @@ export class App {
     void this.gateFor(viewForRef(ref)).poll();
   }
 
-  /**
-   * How every tab runs a docker mutation. Invalidating on both sides of the action is what
-   * stops a deleted row coming back: the leading `invalidate` kills fetches issued *before*
-   * the mutation, and `force` kills those issued *during* it before re-reading the truth.
-   */
+  /** How every tab runs a docker mutation: only the listings it can change are read again. */
   private mutationRunner(gate: RefreshGate): RunMutation {
     return async (action, also = {}) => {
-      // Only what the mutation can change: a plain stop must not pay for `listVolumes()`.
-      const gates = [
+      // A plain stop must not pay for `listVolumes()`.
+      const gates = new Set([
         gate,
+        ...(also.containers ? [this.containersGate] : []),
+        ...(also.images ? [this.imagesGate] : []),
         ...(also.volumes ? [this.volumesGate] : []),
         ...(also.networks ? [this.networksGate] : []),
-      ];
-      for (const g of gates) g.invalidate();
+      ]);
       try {
-        await action();
+        await runWithGates([...gates], action);
       } finally {
-        await Promise.all(gates.map((g) => g.force()));
+        // Not awaited: a slow df mustn't hold up the result. Until it lands, a container just removed
+        // would still count as one hidden from the listing, holding on to what it used.
+        if (gates.has(this.containersGate)) void this.diskGate.force();
       }
     };
   }
@@ -309,7 +342,7 @@ export class App {
     this.topBar.render();
 
     this.rail.setActiveView('stacks');
-    this.rail.setCounts({ stacks: 0, containers: 0, images: 0, volumes: 0, networks: 0 });
+    this.rail.setCounts({ stacks: 0, containers: 0, images: 0, volumes: 0, networks: 0, cleanup: '—' });
 
     this.footer.setContext('global');
     this.footer.startTicker(() => this.render());
@@ -348,7 +381,11 @@ export class App {
   }
 
   private resourceGates(): RefreshGate[] {
-    return [this.imagesGate, this.volumesGate, this.networksGate];
+    return [this.imagesGate, this.volumesGate, this.networksGate, this.diskGate];
+  }
+
+  private allGates(): RefreshGate[] {
+    return [this.containersGate, ...this.resourceGates()];
   }
 
   private async fetchContainers(token: number): Promise<void> {
@@ -358,7 +395,7 @@ export class App {
       this.applyContainers(containers);
     } catch (err) {
       if (!this.containersGate.isCurrent(token)) return;
-      this.setFooterMessage(msgOf(err), 'red');
+      this.setFooterMessage(errorMessage(err), 'red');
     }
   }
 
@@ -369,6 +406,7 @@ export class App {
     this.pushImages();
     this.pushVolumes();
     this.pushNetworks();
+    this.pushWorld();
     this.refreshTopBarCounters();
     this.refreshRailCounts();
     this.footer.noteRefresh();
@@ -383,10 +421,11 @@ export class App {
       // Which containers run an outdated image changes with either listing.
       this.pushContainers();
       this.pushImages();
+      this.pushWorld();
       this.afterResourceFetch();
     } catch (err) {
       if (!this.imagesGate.isCurrent(token)) return;
-      this.setFooterMessage(msgOf(err), 'red');
+      this.setFooterMessage(errorMessage(err), 'red');
     }
   }
 
@@ -396,11 +435,60 @@ export class App {
       if (!this.volumesGate.isCurrent(token)) return;
       this.volumes = volumes;
       this.pushVolumes();
+      this.pushWorld();
       this.afterResourceFetch();
     } catch (err) {
       if (!this.volumesGate.isCurrent(token)) return;
-      this.setFooterMessage(msgOf(err), 'red');
+      this.setFooterMessage(errorMessage(err), 'red');
     }
+  }
+
+  private async fetchDisk(token: number): Promise<void> {
+    try {
+      const disk = await readDiskUsage();
+      if (!this.diskGate.isCurrent(token)) return;
+      this.disk = disk;
+      this.diskError = null;
+      this.model = null;
+      this.pushVolumes();
+      this.pushWorld();
+      this.afterResourceFetch();
+      void this.readLayers();
+    } catch (err) {
+      if (!this.diskGate.isCurrent(token)) return;
+      // Stays with what it last read: a failed read isn't an empty disk, and the view says so.
+      this.diskError = errorMessage(err);
+      this.pushCleanup();
+      this.render();
+    }
+  }
+
+  private wantLayers(): void {
+    if (this.layersWanted) return;
+    this.layersWanted = true;
+    void this.readLayers();
+  }
+
+  /**
+   * Reads each image's layers once: what tells a shared layer's bytes, and how an image comes back.
+   * Only once Cleanup has been opened, since nothing else needs them. A failed read is skipped and
+   * tried again next poll.
+   */
+  private async readLayers(): Promise<void> {
+    if (!this.layersWanted || !this.disk || this.readingLayers) return;
+    const missing = this.disk.images.map((i) => i.id).filter((id) => !this.imageLayers.has(id));
+    if (missing.length === 0) return;
+    this.readingLayers = true;
+    const results = await Promise.allSettled(missing.map((id) => readImageLayers(id)));
+    this.readingLayers = false;
+    if (this.stopped) return;
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') this.imageLayers.set(missing[i], r.value);
+    });
+    this.model = null;
+    this.pushWorld();
+    this.refreshRailCounts();
+    this.render();
   }
 
   /** The containers joined with the other listings, to the views that list them. */
@@ -417,16 +505,45 @@ export class App {
    * USED BY tracks the containers poll.
    */
   private pushImages(): void {
-    if (this.images) this.imagesTab.setData(withImageUsers(this.images, this.containers));
+    if (!this.images) return;
+    this.joinedImages = withImageUsers(this.images, this.containers);
+    this.imagesTab.setData(this.joinedImages);
+  }
+
+  /** Every listing, joined, to every tab: what a deletion looks at to know what else it touches. */
+  private pushWorld(): void {
+    if (this.disk && !this.model) this.model = diskModel(this.disk, this.imageLayers);
+    const world = this.world();
+    for (const tab of Object.values(this.tabs)) tab.setWorld(world);
+    this.pushCleanup();
+  }
+
+  private world(): DeleteWorld {
+    return {
+      containers: this.containers,
+      images: this.joinedImages,
+      volumes: this.joinedVolumes,
+      networks: this.joinedNetworks,
+      ...(this.model ? { disk: this.model } : {}),
+    };
+  }
+
+  /**
+   * The Cleanup view's report. It reads every listing and df together, so it waits for all of them:
+   * calling something unused before the containers are in would be wrong.
+   */
+  private pushCleanup(): void {
+    const loaded = this.containersListed && this.images && this.volumes && this.networks;
+    this.report = loaded && this.model ? classifyCleanup(this.world(), this.model) : null;
+    this.cleanupTab.setReport(this.report, this.diskError);
   }
 
   private pushVolumes(): void {
     if (!this.volumes) return;
-    const used = withUsers(this.volumes, this.containers);
+    const used = withUsers(withVolumeSizes(this.volumes, this.disk), this.containers);
     const traced = withProvenance(used, this.containers, this.imageVolumes, this.images ?? []);
     this.joinedVolumes = this.withDangling(this.withOrphans(traced));
     this.volumesTab.setData(this.joinedVolumes);
-    this.stacksTab.setResources(this.joinedVolumes, this.joinedNetworks);
     void this.inspectImages();
   }
 
@@ -449,6 +566,7 @@ export class App {
     });
     if (!learned) return;
     this.pushVolumes();
+    this.pushWorld();
     this.render();
   }
 
@@ -456,7 +574,6 @@ export class App {
     if (!this.networks) return;
     this.joinedNetworks = this.withOrphans(withNetworkUsers(this.networks, this.containers));
     this.networksTab.setData(this.joinedNetworks);
-    this.stacksTab.setResources(this.joinedVolumes, this.joinedNetworks);
   }
 
   /** Volumes or networks whose compose project has no containers left, marked as such. */
@@ -475,10 +592,11 @@ export class App {
       if (!this.networksGate.isCurrent(token)) return;
       this.networks = networks;
       this.pushNetworks();
+      this.pushWorld();
       this.afterResourceFetch();
     } catch (err) {
       if (!this.networksGate.isCurrent(token)) return;
-      this.setFooterMessage(msgOf(err), 'red');
+      this.setFooterMessage(errorMessage(err), 'red');
     }
   }
 
@@ -543,6 +661,7 @@ export class App {
       images: this.images?.length ?? 0,
       volumes: this.volumes?.length ?? 0,
       networks: this.networks?.length ?? 0,
+      cleanup: this.report ? reclaimLabel(this.report.reclaimable) : '—',
     });
   }
 
@@ -558,8 +677,7 @@ export class App {
     for (const timer of this.pollTimers) clearInterval(timer);
     this.pollTimers = [];
     // Neutralize in-flight fetches so none of them renders into a destroyed screen.
-    this.containersGate.invalidate();
-    for (const gate of this.resourceGates()) gate.invalidate();
+    for (const gate of this.allGates()) gate.invalidate();
     this.footer.stopTicker();
   }
 

@@ -1,3 +1,4 @@
+import type { DeleteWorld } from '@models/docker';
 import type { Location, PanelLoc, ResourceRef, ViewId } from '@models/nav';
 import type { FooterHints } from '@ui/footer';
 
@@ -25,6 +26,8 @@ export interface ViewTab {
   showLoading(): void;
   /** Re-render the current data (after a resize). */
   redraw(): void;
+  /** Every listing, joined: what a deletion looks at to know what else it touches. */
+  setWorld(world: DeleteWorld): void;
   /** Where the tab is now: selected row, open panel, panel focus. */
   location(): Location;
   /**

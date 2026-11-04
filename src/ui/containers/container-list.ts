@@ -6,6 +6,7 @@ import { formatFirst } from '@utils/list-cells';
 import { shownImage } from '@utils/outdated';
 import { formatPort } from '@utils/ports';
 import { colorByStatus, formatCpuCell, formatMemCell, statusDot, statusLabel } from '@utils/status';
+import { markCell, MARK_GUTTER } from '@ui/mark-keys';
 import {
   createCenteredMessage,
   createHeaderBar,
@@ -76,16 +77,21 @@ export class ContainerList {
   }
 
   /** `emptyMessage` shows when there are no rows (with a filter on, say what didn't match). */
-  setData(containers: ContainerInfo[], stats?: Map<string, RowStats>, emptyMessage = 'No containers'): void {
+  setData(
+    containers: ContainerInfo[],
+    stats?: Map<string, RowStats>,
+    emptyMessage = 'No containers',
+    isMarked: (id: string) => boolean = () => false,
+  ): void {
     this.containers = containers;
     this.messageBox.hide();
 
     const innerWidth = Math.max(10, (this.list.width as number) - 2);
-    const cols = this.calcColWidths(innerWidth);
+    const cols = this.calcColWidths(innerWidth - MARK_GUTTER);
 
     this.renderHeader(cols);
 
-    const items = containers.map((c) => this.buildRow(c, cols, stats?.get(c.id)));
+    const items = containers.map((c) => markCell(isMarked(c.id)) + this.buildRow(c, cols, stats?.get(c.id)));
     this.list.setItems(items as unknown as blessed.Widgets.BlessedElement[]);
 
     if (containers.length === 0) {
@@ -122,7 +128,7 @@ export class ContainerList {
   }
 
   private renderHeader([c1, c2, c3, c4, c5, c6]: ColWidths): void {
-    const h1 = padEnd(t.comment(' NAME'), c1 + 1);
+    const h1 = padEnd(t.comment(`${' '.repeat(1 + MARK_GUTTER)}NAME`), c1 + 1 + MARK_GUTTER);
     const h2 = padEnd(t.comment('IMAGE'), c2);
     const h3 = padEnd(t.comment('STATUS & UPTIME'), c3);
     const h4 = padEnd(t.comment('NET'), c4);

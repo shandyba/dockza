@@ -1,13 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import {
-  cleanupDialog,
-  nameList,
-  plural,
-  removeEach,
-  removeMarkedDialog,
-  type BulkTarget,
-  type Cleanup,
-} from '@ui/bulk-actions';
+import { describe, it, expect, vi } from 'vitest';
+import { cleanupDialog, removeEach, type BulkTarget, type Cleanup } from '@ui/bulk-actions';
 
 interface Vol {
   name: string;
@@ -37,21 +29,6 @@ const CLEANUPS: Cleanup<Vol>[] = [
   { key: 'u', label: 'All unused', detail: 'everything', matches: () => true },
 ];
 
-describe('plural and nameList', () => {
-  it('counts', () => {
-    expect(plural(1, 'volume')).toBe('1 volume');
-    expect(plural(0, 'volume')).toBe('0 volumes');
-    expect(plural(3, 'volume')).toBe('3 volumes');
-  });
-
-  it('names a few, then says how many more', () => {
-    expect(nameList(['a'])).toBe('a');
-    expect(nameList(['a', 'b'])).toBe('a and b');
-    expect(nameList(['a', 'b', 'c'])).toBe('a, b and c');
-    expect(nameList(['a', 'b', 'c', 'd', 'e'])).toBe('a, b, c and 2 more');
-  });
-});
-
 describe('removeEach', () => {
   it('removes every one, in order', async () => {
     const t = target();
@@ -62,28 +39,9 @@ describe('removeEach', () => {
   it('carries on past a failure, then names every failure with the first reason', async () => {
     const t = target(['b', 'c']);
     await expect(removeEach(t, [vol('a', 'named'), vol('b', 'named'), vol('c', 'named')])).rejects.toThrow(
-      "Removed 1 of 3 volumes; couldn't remove b and c — Failed to remove volume b: in use",
+      "Removed 1 of 3 volumes; couldn't remove b and c — in use",
     );
     expect(t.removed).toEqual(['a']);
-  });
-});
-
-describe('removeMarkedDialog', () => {
-  it('names what goes, and says what the filter hides and what stays', () => {
-    const d = removeMarkedDialog(target(), [vol('a', 'named'), vol('b', 'named')], { blocked: 1, hidden: 1 });
-    expect(d.title).toBe('Remove 2 volumes?');
-    expect(d.message).toBe(
-      "a and b will be permanently deleted. 1 of them is hidden by the filter. 1 more marked can't be deleted and stay marked.",
-    );
-    expect(d.choices.map((c) => [c.key, c.pending, c.done])).toEqual([
-      ['y', 'Removing 2 volumes…', 'Removed 2 volumes'],
-    ]);
-  });
-
-  it('says nothing more when everything marked is shown and may go', () => {
-    const d = removeMarkedDialog(target(), [vol('a', 'named')], { blocked: 0, hidden: 0 });
-    expect(d.title).toBe('Remove 1 volume?');
-    expect(d.message).toBe('a will be permanently deleted.');
   });
 });
 
@@ -112,6 +70,30 @@ describe('cleanupDialog', () => {
   it('says when the filter narrowed what it looks at', () => {
     const d = cleanupDialog(target(), CLEANUPS, pool, 5);
     expect(d.message).toBe('Only among the 5 the filter shows. Deleted for good; nothing in use is touched.');
+  });
+
+  it('says what a list leaves alone, where that is not "in use"', () => {
+    const d = cleanupDialog({ ...target(), cleanupNote: 'Their volumes stay.' }, CLEANUPS, pool);
+    expect(d.message).toBe('Their volumes stay.');
+  });
+
+  it('reports the listings a choice changes', () => {
+    const d = cleanupDialog({ ...target(), also: () => ({ networks: true }) }, CLEANUPS, pool);
+    expect(d.choices[0].also).toEqual({ networks: true });
+  });
+
+  it('asks the list what they free together, over adding their sizes', () => {
+    const world = { containers: [], images: [], volumes: [], networks: [] };
+    const freedMB = vi.fn(() => 2048);
+    const d = cleanupDialog({ ...target(), freedMB }, CLEANUPS, pool, undefined, world);
+    expect(d.choices[0].detail).toContain('2.0 GiB');
+    expect(freedMB).toHaveBeenCalled();
+  });
+
+  it('falls back on sizes while the list cannot tell yet', () => {
+    const world = { containers: [], images: [], volumes: [], networks: [] };
+    const d = cleanupDialog({ ...target(), freedMB: () => null }, CLEANUPS, pool, undefined, world);
+    expect(d.choices[0].detail).toBe(cleanupDialog(target(), CLEANUPS, pool).choices[0].detail);
   });
 
   it('leaves the size out when the list knows none', () => {

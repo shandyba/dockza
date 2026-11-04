@@ -7,7 +7,7 @@ import { formatFirst } from '@utils/list-cells';
 import { shownImage } from '@utils/outdated';
 import { formatPort } from '@utils/ports';
 import { formatCpuCell, formatMemCell, isActive, statusDot } from '@utils/status';
-import type { Stack } from '@utils/stacks';
+import { NO_STACK, type Stack } from '@utils/stacks';
 import {
   createCenteredMessage,
   createHeaderBar,
@@ -80,6 +80,8 @@ interface StackHeaderRow {
   stackId: string;
   stack: Stack;
   expanded: boolean;
+  /** The services the filter lets through: all of them, unless it narrowed this stack. */
+  services: ContainerInfo[];
 }
 
 interface ServiceRow {
@@ -115,6 +117,8 @@ export class StackTree {
   /** Services the filter lets through (a matching stack lets all of its own through). */
   private matched = 0;
   private updating = false;
+  /** How a row draws its mark: none, its own, or faint for one its marked stack covers. */
+  private markOf: (key: string, stackId: string) => 'own' | 'covered' | null = () => null;
 
   private navigateHandlers: NavigateHandler[] = [];
 
@@ -176,6 +180,34 @@ export class StackTree {
   setFilter(q: string): void {
     this.filter = q;
     this.rebuild({ preserveSelection: true });
+  }
+
+  /** How rows learn they are marked. The marks are the tab's. */
+  setMarkOf(markOf: (key: string, stackId: string) => 'own' | 'covered' | null): void {
+    this.markOf = markOf;
+  }
+
+  /**
+   * What `a` marks: each stack shown whole, by its header. A stack the filter narrowed marks only the
+   * services shown, or `d` would take ones hidden. `(no stack)` isn't a project: its services are
+   * marked one by one, and only while they show.
+   */
+  markableKeys(): string[] {
+    return this.rows.flatMap((r) => {
+      if (r.kind !== 'stack-header') return [];
+      const whole = r.services.length === r.stack.services.length;
+      if (whole && r.stackId !== NO_STACK) return [`s:${r.stackId}`];
+      return r.expanded ? r.services.map((c) => `c:${c.id}`) : [];
+    });
+  }
+
+  /** The stacks shown whole, for what acts on a stack only if all of it shows. */
+  wholeStacks(): Stack[] {
+    return this.rows.flatMap((r) =>
+      r.kind === 'stack-header' && r.stackId !== NO_STACK && r.services.length === r.stack.services.length
+        ? [r.stack]
+        : [],
+    );
   }
 
   /** Services shown against all services, for the filter's `N of M`. */
@@ -328,6 +360,7 @@ export class StackTree {
         stackId: s.id,
         stack: s,
         expanded,
+        services,
       });
 
       if (expanded) {
@@ -358,7 +391,7 @@ export class StackTree {
 
   private renderStackHeader(row: StackHeaderRow, cols: ColumnSpec): string {
     const caret = row.expanded ? t.accent('▾') : t.accent('▸');
-    const indent = padEnd(` ${caret}`, cols.indentW);
+    const indent = padEnd(`${this.markGlyph(`s:${row.stackId}`, row.stackId)}${caret}`, cols.indentW);
 
     // Sits at the head of the branch its services hang from (see `renderService`).
     const glyph = t.accent('▣');
@@ -389,7 +422,8 @@ export class StackTree {
     // The elbow lands in the column the stack's `▣` occupies, so the branch visibly drops
     // out of its stack and every service name sits `NEST_STEP` columns deeper than it.
     const branch = t.faint(`${row.last ? '└' : '├'}─`);
-    const indent = padEnd(`${' '.repeat(cols.indentW)}${branch}`, cols.childIndentW);
+    const mark = this.markGlyph(`c:${c.id}`, row.stackId);
+    const indent = padEnd(`${mark}${' '.repeat(cols.indentW - 1)}${branch}`, cols.childIndentW);
 
     const dot = statusDot(c);
     const nameMax = Math.max(4, cols.nameW - 3);
@@ -401,10 +435,10 @@ export class StackTree {
     // what the eye scans, and image tags are the column that tolerates a tighter fit.
     const imageW = cols.imageW + 1 - NEST_STEP;
     // An orange ↑: a newer image carries the tag it was created from (the detail says which).
-    const mark = c.outdated ? `${t.orange('↑')} ` : '';
-    const imageMax = Math.max(4, imageW - 2 - (mark ? 2 : 0));
+    const newer = c.outdated ? `${t.orange('↑')} ` : '';
+    const imageMax = Math.max(4, imageW - 2 - (newer ? 2 : 0));
     const image = truncate(shownImage(c), imageMax);
-    const imageCol = padEnd(`${mark}${t.dim(image)}`, imageW);
+    const imageCol = padEnd(`${newer}${t.dim(image)}`, imageW);
 
     const status = padEnd(this.colorStatus(c, shortStatus(c)), cols.statusW);
 
@@ -420,6 +454,13 @@ export class StackTree {
     const portsCol = cols.showPorts ? formatFirst(c.ports.map(formatPort), cols.portsW - 2, t.pink) : '';
 
     return `${indent}${nameCol}${imageCol}${status}${cpuCol}${memCol}${portsCol}`;
+  }
+
+  /** Column 0 of a row's gutter, which is otherwise blank. */
+  private markGlyph(key: string, stackId: string): string {
+    const mark = this.markOf(key, stackId);
+    if (mark === 'own') return t.yellow('✓');
+    return mark === 'covered' ? t.faint('✓') : ' ';
   }
 
   private pill(text: string, color: (s: string) => string): string {

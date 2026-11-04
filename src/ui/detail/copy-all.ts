@@ -1,6 +1,5 @@
+import { plural } from '@utils/format';
 import type { CopyOption } from '@ui/copy-menu';
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
  * The `a` option: every name in a list, one per line (repeats dropped). `noun` names one of them

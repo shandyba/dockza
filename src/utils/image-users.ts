@@ -3,8 +3,8 @@ import { compareUsers } from '@utils/status';
 
 /**
  * The images with the containers created from each joined in, by the exact image a container runs
- * (`ImageID`), running or stopped — the way `docker rmi` sees it. The list payload's own
- * `Containers` count is `0` or `-1`, which says nothing.
+ * (`ImageID`), running or stopped — the way `docker rmi` sees it. Containers the listing hides aren't
+ * among them, though the daemon's own `Containers` count has them: see `hiddenContainers`.
  *
  * `supersededBy` collects the tags those containers were created from that now name another image
  * (`markOutdated` must have run on `containers` first).

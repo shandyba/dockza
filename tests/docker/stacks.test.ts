@@ -39,30 +39,26 @@ describe('downStack', () => {
   const targets = {
     stop: [[api], [db]],
     containers: [api, db],
+    anonymousVolumes: false,
     networks: [{ id: 'n1', name: 'shop_default' }],
-    volumes: ['shop_data'],
+    volumes: [],
+    images: [],
   };
 
-  it('keeps volumes without -v', async () => {
+  it('removes what it is given, under the stack name', async () => {
     await downStack('shop', targets);
-    expect(containersApi.removeContainer).toHaveBeenCalledWith('c-api', { volumes: false });
+    expect(containersApi.removeContainer).toHaveBeenCalledWith('c-api', { volumes: false, force: true });
     expect(networksApi.removeNetwork).toHaveBeenCalledWith('n1');
     expect(volumesApi.removeVolume).not.toHaveBeenCalled();
   });
 
-  it('with -v deletes anonymous volumes with the containers, then the named ones', async () => {
-    await downStack('shop', targets, { volumes: true });
-    expect(containersApi.removeContainer).toHaveBeenCalledWith('c-db', { volumes: true });
-    expect(volumesApi.removeVolume).toHaveBeenCalledWith('shop_data');
-  });
-
-  it('still removes the rest when one container will not go, naming it once', async () => {
+  it('removes the other containers when one will not go, naming it once; its network stays', async () => {
     vi.mocked(containersApi.stopContainer).mockRejectedValue(new Error('stuck'));
     vi.mocked(containersApi.removeContainer).mockImplementation(async (id) => {
       if (id === 'c-api') throw new Error('in use');
     });
     await expect(downStack('shop', targets)).rejects.toThrow("Stack shop: couldn't remove api, db — stuck");
-    expect(containersApi.removeContainer).toHaveBeenCalledWith('c-db', { volumes: false });
-    expect(networksApi.removeNetwork).toHaveBeenCalled();
+    expect(containersApi.removeContainer).toHaveBeenCalledWith('c-db', { volumes: false, force: true });
+    expect(networksApi.removeNetwork).not.toHaveBeenCalled();
   });
 });

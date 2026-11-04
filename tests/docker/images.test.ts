@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type Dockerode from 'dockerode';
-import { toImageInfo, toImageInspect } from '@docker/images';
+import { toHistorySizes, toImageInfo, toImageInspect } from '@docker/images';
 
 function rawImage(overrides: Partial<Dockerode.ImageInfo> = {}): Dockerode.ImageInfo {
   return {
@@ -63,10 +63,35 @@ describe('toImageInfo', () => {
 describe('toImageInspect', () => {
   it("lists the paths the image's VOLUME instructions declare", () => {
     const raw = { Config: { Volumes: { '/var/lib/postgresql': {}, '/data': {} } } } as any;
-    expect(toImageInspect(raw)).toEqual({ volumes: ['/data', '/var/lib/postgresql'] });
+    expect(toImageInspect(raw).volumes).toEqual(['/data', '/var/lib/postgresql']);
   });
 
   it('declares none when Config.Volumes is null', () => {
-    expect(toImageInspect({ Config: { Volumes: null } } as any)).toEqual({ volumes: [] });
+    expect(toImageInspect({ Config: { Volumes: null } } as any).volumes).toEqual([]);
+  });
+
+  it('lists the layers, tolerating an inspect without them', () => {
+    expect(toImageInspect({ RootFS: { Layers: ['sha256:a', 'sha256:b'] } } as any).layers).toEqual([
+      'sha256:a',
+      'sha256:b',
+    ]);
+    expect(toImageInspect({} as any).layers).toEqual([]);
+  });
+
+  it.each([
+    ['containerd, pulled', { Identity: { Pull: [{}] } }, 'pull'],
+    ['containerd, built', { Identity: { Build: [{}] }, RepoDigests: ['a@sha256:x'] }, 'rebuild'],
+    ['classic, pulled', { RepoDigests: ['a@sha256:x'] }, 'pull'],
+    ['classic, built', { RepoDigests: [] }, 'rebuild'],
+    ['loaded, no record', { RepoDigests: ['a@sha256:x'] }, 'pull'],
+    ['no record, no digest', {}, 'rebuild'],
+  ])('%s: says how it comes back', (_name, raw, recover) => {
+    expect(toImageInspect(raw as any).recover).toBe(recover);
+  });
+});
+
+describe('toHistorySizes', () => {
+  it('drops empty steps and turns it oldest first, as RootFS.Layers is', () => {
+    expect(toHistorySizes([{ Size: 30 }, { Size: 0 }, { Size: 20 }, {}, { Size: 10 }])).toEqual([10, 20, 30]);
   });
 });

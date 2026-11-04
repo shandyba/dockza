@@ -52,6 +52,10 @@ describe('toVolumeInfo', () => {
     expect(unlabelled.stack).toBeUndefined();
   });
 
+  it('knows no size of its own: App joins it in from disk usage', () => {
+    expect(toVolumeInfo(raw()).sizeMB).toBe(0);
+  });
+
   it('starts with no users: App joins them in', () => {
     const info = toVolumeInfo(raw(), 0);
     expect(info.users).toEqual([]);

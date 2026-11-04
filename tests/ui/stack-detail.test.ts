@@ -75,7 +75,7 @@ describe('Stacks: the stack detail over the tree', () => {
     tab = new StacksTab(screen, DIMS, async (action) => action(), nav);
     tab.show();
     load(tab, [db, api, loner]);
-    tab.setResources([data, other], [back]);
+    tab.setWorld({ containers: [], images: [], volumes: [data, other], networks: [back] });
   });
 
   afterEach(() => {

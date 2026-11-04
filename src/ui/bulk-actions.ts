@@ -1,4 +1,6 @@
-import { humanSizeMB } from '@utils/format';
+import type { AlsoChanges, DeleteWorld } from '@models/docker';
+import { shortReason } from '@utils/cleanup';
+import { errorMessage, humanSizeMB, nameList, plural } from '@utils/format';
 import type { ActionChoice, ActionDialog } from '@ui/containers/confirm-dialog';
 
 /** How a list names its rows and deletes one, for the dialogs that delete several at once. */
@@ -9,6 +11,12 @@ export interface BulkTarget<T> {
   remove: (item: T) => Promise<void>;
   /** Its size in MB, for what a clean-up frees; 0 when unknown. */
   sizeMB?: (item: T) => number;
+  /** What these free together, in MB, where sizes don't just add up; null until it can be told. */
+  freedMB?: (items: T[], world: DeleteWorld) => number | null;
+  /** The listings besides the tab's own that deleting these changes (`alsoFor`). */
+  also?: (items: T[]) => AlsoChanges;
+  /** What a clean-up of these says it leaves alone, in place of "nothing in use". */
+  cleanupNote?: string;
 }
 
 /**
@@ -23,18 +31,6 @@ export interface Cleanup<T> {
   matches: (item: T) => boolean;
 }
 
-export const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
-
-/** The first few names, then how many more: `a, b, c and 2 more`. */
-export function nameList(names: string[], max = 3): string {
-  if (names.length <= max) {
-    return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  }
-  return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
-}
-
-const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
 /**
  * Deletes each in turn: one at a time, so the daemon sees what a person would do, and a failure
  * doesn't stop the rest. Throws one error naming everything that failed, with the first reason
@@ -48,7 +44,7 @@ export async function removeEach<T>(target: BulkTarget<T>, items: T[]): Promise<
       await target.remove(item);
     } catch (err) {
       failed.push(target.nameOf(item));
-      reason ||= reasonOf(err);
+      reason ||= shortReason(errorMessage(err));
     }
   }
   if (failed.length === 0) return;
@@ -59,33 +55,17 @@ export async function removeEach<T>(target: BulkTarget<T>, items: T[]): Promise<
 }
 
 /** Deleting these, as a dialog choice: says so as it starts and once it's done. */
-function removing<T>(target: BulkTarget<T>, items: T[]): Pick<ActionChoice, 'run' | 'pending' | 'done'> {
+export function removing<T>(
+  target: BulkTarget<T>,
+  items: T[],
+): Pick<ActionChoice, 'run' | 'also' | 'pending' | 'done'> {
   const what = plural(items.length, target.noun);
+  const also = target.also?.(items);
   return {
     run: () => removeEach(target, items),
+    ...(also ? { also } : {}),
     pending: `Removing ${what}…`,
     done: `Removed ${what}`,
-  };
-}
-
-interface MarkedCounts {
-  /** Marked, but a guard keeps them: in use, built in. */
-  blocked: number;
-  /** Among those to delete, how many the filter hides. */
-  hidden: number;
-}
-
-/** `d` with rows marked: every marked row that may go, named before it does. */
-export function removeMarkedDialog<T>(target: BulkTarget<T>, items: T[], counts: MarkedCounts): ActionDialog {
-  const notes = [`${nameList(items.map(target.nameOf))} will be permanently deleted.`];
-  if (counts.hidden > 0)
-    notes.push(`${counts.hidden} of them ${counts.hidden === 1 ? 'is' : 'are'} hidden by the filter.`);
-  if (counts.blocked > 0) notes.push(`${counts.blocked} more marked can't be deleted and stay marked.`);
-  return {
-    title: `Remove ${plural(items.length, target.noun)}?`,
-    message: notes.join(' '),
-    danger: true,
-    choices: [{ key: 'y', label: 'Yes, proceed', danger: true, ...removing(target, items) }],
   };
 }
 
@@ -99,10 +79,12 @@ export function cleanupDialog<T>(
   cleanups: Cleanup<T>[],
   pool: T[],
   shown?: number,
+  world?: DeleteWorld,
 ): ActionDialog {
   const picks = cleanups.map((c) => {
     const items = pool.filter(c.matches);
-    const mb = target.sizeMB ? items.reduce((sum, i) => sum + target.sizeMB!(i), 0) : 0;
+    const freed = world && target.freedMB ? target.freedMB(items, world) : null;
+    const mb = freed ?? (target.sizeMB ? items.reduce((sum, i) => sum + target.sizeMB!(i), 0) : 0);
     return {
       cleanup: c,
       items,
@@ -129,7 +111,7 @@ export function cleanupDialog<T>(
   const scope = shown === undefined ? '' : `Only among the ${shown} the filter shows. `;
   return {
     title: `Clean up ${target.noun}s?`,
-    message: `${scope}Deleted for good; nothing in use is touched.`,
+    message: `${scope}${target.cleanupNote ?? 'Deleted for good; nothing in use is touched.'}`,
     danger: true,
     choices,
   };

@@ -2,14 +2,36 @@ import type blessed from 'neo-blessed';
 import { removeNetwork } from '@docker/networks';
 import type { NetworkInfo } from '@models/docker';
 import { t } from '@theme';
+import { hiddenNote, hiddenOnNetworks } from '@utils/disk-usage';
 import { networkFilterFields } from '@utils/filter';
 import { relativeTime, shortId, truncate } from '@utils/format';
 import { formatUsedBy } from '@utils/list-cells';
 import { unusedLabel } from '@utils/orphans';
 import { NetworkDetail } from '@ui/networks/network-detail';
-import { ResourceListTab } from '@ui/resource-list-tab';
+import { ResourceListTab, type DeletePolicy } from '@ui/resource-list-tab';
 import type { TabNav } from '@ui/view-tab';
 import type { Dims, RunMutation } from '@ui/widgets';
+
+const NETWORK_DELETE: DeletePolicy<NetworkInfo> = {
+  noun: 'network',
+  nameOf: (net) => net.name,
+  remove: (net) => removeNetwork(net.id),
+  usersOf: (net) => net.users,
+  never: (net, world) => {
+    if (net.builtin) return 'built-in network';
+    const hidden = hiddenOnNetworks(world.disk?.usage, world.containers).get(net.name);
+    return hidden ? hiddenNote(hidden) : null;
+  },
+  cleanups: [
+    {
+      key: 'o',
+      label: 'Orphaned',
+      detail: 'their compose project has no containers left',
+      matches: (net) => net.orphaned === true,
+    },
+    { key: 'u', label: 'All unused', detail: 'every network no container is on', matches: () => true },
+  ],
+};
 
 export class NetworksTab extends ResourceListTab<NetworkInfo> {
   constructor(screen: blessed.Widgets.Screen, dims: Dims, runMutation: RunMutation, nav: TabNav) {
@@ -19,18 +41,11 @@ export class NetworksTab extends ResourceListTab<NetworkInfo> {
       {
         view: 'networks',
         footer: 'networks',
-        noun: 'network',
-        remove: (net) => removeNetwork(net.id),
+        delete: NETWORK_DELETE,
         // By name, like every link to a network: a stopped container can hold a stale ID.
         getKey: (net) => net.name,
         emptyMessage: 'No networks',
-        confirmTitle: 'Remove network?',
-        confirmLabel: (net) => net.name,
         filterFields: networkFilterFields,
-        guards: [
-          (net) => (net.builtin ? 'Built-in network — cannot delete' : null),
-          (net) => (net.inUse ? 'Network in use — cannot delete' : null),
-        ],
         detail: {
           kind: 'network',
           create: (s, d) => new NetworkDetail(s, d),

@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn } from 'child_process';
 import type { ChildProcess, SpawnOptions } from 'child_process';
+import { errorMessage } from '@utils/format';
 
 export type ClipboardMethod = 'native' | 'tmux' | 'osc52';
 
@@ -39,8 +40,6 @@ interface StrategyContext {
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
 }
-
-const msgOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** Over SSH a local tool would fill the *remote* host's clipboard, which nobody is looking at. */
 export function isRemoteSession(env: NodeJS.ProcessEnv): boolean {
@@ -120,7 +119,7 @@ function runTool(
         env: s.env ? { ...deps.env, ...s.env } : undefined,
       });
     } catch (err) {
-      resolve(`${s.cmd}: ${msgOf(err)}`);
+      resolve(`${s.cmd}: ${errorMessage(err)}`);
       return;
     }
 
@@ -165,7 +164,7 @@ export async function copyToClipboard(text: string, deps: Partial<ClipboardDeps>
         d.writeTerminal(osc52Sequence(text, { tmux: Boolean(d.env.TMUX) }));
         return { ok: true, method: 'osc52', tool: 'OSC 52' };
       } catch (err) {
-        failures.push(`OSC 52: ${msgOf(err)}`);
+        failures.push(`OSC 52: ${errorMessage(err)}`);
         continue;
       }
     }

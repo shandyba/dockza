@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  errorMessage,
+  nameList,
+  plural,
   humanUptime,
   humanSizeMB,
   truncate,
@@ -17,7 +20,21 @@ import {
   dateTime,
   wrapLine,
   type CharWidth,
+  humanBytes,
 } from '@utils/format';
+
+describe('humanBytes', () => {
+  it.each([
+    [0, '0 B'],
+    [-1, '0 B'],
+    [512, '512 B'],
+    [53 * 1024, '53 KiB'],
+    [433 * 1024 * 1024, '433 MiB'],
+    [1.84 * 1024 * 1024 * 1024, '1.8 GiB'],
+  ])('%d is %s', (bytes, text) => {
+    expect(humanBytes(bytes)).toBe(text);
+  });
+});
 
 describe('humanUptime', () => {
   const NOW = new Date('2026-05-14T12:00:00Z').getTime();
@@ -282,5 +299,31 @@ describe('dateTime', () => {
   it('formats to the minute, in local time', () => {
     const d = new Date(2026, 8, 30, 8, 51, 21);
     expect(dateTime(d)).toBe('2026-09-30 08:51');
+  });
+});
+
+describe('plural', () => {
+  it('counts, and groups thousands', () => {
+    expect(plural(1, 'volume')).toBe('1 volume');
+    expect(plural(0, 'volume')).toBe('0 volumes');
+    expect(plural(3, 'volume')).toBe('3 volumes');
+    expect(plural(131072, 'char')).toBe('131,072 chars');
+  });
+});
+
+describe('nameList', () => {
+  it('names a few, then says how many more', () => {
+    expect(nameList([])).toBe('');
+    expect(nameList(['a'])).toBe('a');
+    expect(nameList(['a', 'b'])).toBe('a and b');
+    expect(nameList(['a', 'b', 'c'])).toBe('a, b and c');
+    expect(nameList(['a', 'b', 'c', 'd', 'e'])).toBe('a, b, c and 2 more');
+  });
+});
+
+describe('errorMessage', () => {
+  it('reads an Error, or whatever else was thrown', () => {
+    expect(errorMessage(new Error('boom'))).toBe('boom');
+    expect(errorMessage('plain')).toBe('plain');
   });
 });

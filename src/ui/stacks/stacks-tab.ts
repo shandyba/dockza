@@ -1,33 +1,32 @@
 import blessed from 'neo-blessed';
 import { startContainer } from '@docker/containers';
-import type { ContainerInfo, ContainerStats, NetworkInfo, VolumeInfo } from '@models/docker';
+import type { ContainerInfo, ContainerStats, DeleteWorld } from '@models/docker';
 import type { Location, PanelLoc, ResourceRef } from '@models/nav';
+import { removalOf } from '@utils/deletion';
+import { errorMessage } from '@utils/format';
+import { Marks } from '@utils/marks';
 import { containerRef, stackRef } from '@utils/nav-history';
-import { NO_STACK, type Stack, type StackResources } from '@utils/stacks';
+import { NO_STACK, type Stack } from '@utils/stacks';
 import { isActive } from '@utils/status';
 import { openExternalShell } from '@utils/external-terminal';
 import { ContainerDetail } from '@ui/containers/container-detail';
+import { ActionRunner } from '@ui/action-runner';
 import { ConfirmDialog, type ActionDialog } from '@ui/containers/confirm-dialog';
+import { removalDialog, stackCleanupDialog, stackDialog } from '@ui/delete-dialogs';
 import {
   containerKillDialog,
-  containerRemoveDialog,
   containerRestartDialog,
   containerStopDialog,
 } from '@ui/containers/container-actions';
 import { LogViewer } from '@ui/containers/log-viewer';
 import { FilterBar } from '@ui/filter-bar';
-import { filteredHints, type FooterContext, type FooterHints } from '@ui/footer';
+import { filteredHints, markedHints, type FooterContext, type FooterHints } from '@ui/footer';
+import { bindMarkKeys, createMarksBox, drawMarksBox } from '@ui/mark-keys';
 import { StackDetail } from '@ui/stacks/stack-detail';
-import {
-  stackDownDialog,
-  stackKillDialog,
-  stackRestartDialog,
-  stackStart,
-  stackStopDialog,
-} from '@ui/stacks/stack-actions';
+import { stackKillDialog, stackRestartDialog, stackStart, stackStopDialog } from '@ui/stacks/stack-actions';
 import { StackTree } from '@ui/stacks/stack-tree';
 import type { TabNav, ViewTab } from '@ui/view-tab';
-import type { AlsoChanges, Dims, RunMutation } from '@ui/widgets';
+import type { Dims, RunMutation } from '@ui/widgets';
 
 type Handler = () => void;
 type MessageHandler = (message: string) => void;
@@ -41,13 +40,17 @@ export class StacksTab implements ViewTab {
   private containerDetail: ContainerDetail;
   private stackDetail: StackDetail;
   private confirmDialog: ConfirmDialog;
+  private runner: ActionRunner;
+  private marksBox: blessed.Widgets.BoxElement;
   private logViewer: LogViewer;
   private filterBar: FilterBar;
 
   private containers: ContainerInfo[] = [];
   private stacks: Stack[] = [];
-  /** App's volumes and networks, for a stack detail to pick its own from. */
-  private resources: StackResources = { volumes: [], networks: [] };
+  /** Everything App lists, joined: what a stack detail and a deletion look at. */
+  private world: DeleteWorld = { containers: [], images: [], volumes: [], networks: [] };
+  /** `s:<stack id>`, a whole stack, and `c:<container id>`, that container alone. */
+  private readonly marks = new Marks();
   private statsCache = new Map<string, ContainerStats>();
   private active = false;
 
@@ -79,11 +82,35 @@ export class StacksTab implements ViewTab {
       height: '100%',
     });
 
+    this.tree.setMarkOf((key, stackId) => {
+      if (this.marks.has(key)) return 'own';
+      return this.marks.has(`s:${stackId}`) ? 'covered' : null;
+    });
+    // After the list, so it draws over its top border.
+    this.marksBox = createMarksBox(this.tree.list.parent as blessed.Widgets.Node);
+    bindMarkKeys(this.tree.list, {
+      toggle: () => this.toggleMark(),
+      toggleAll: () => this.setMarks(() => this.marks.toggleAll(this.tree.markableKeys())),
+      filterActive: () => this.filterBar.isActive(),
+      clear: () => {
+        if (this.marks.size > 0) this.setMarks(() => this.marks.clear());
+      },
+    });
     this.filterBar = new FilterBar(screen, this.tree.list);
 
     this.containerDetail = new ContainerDetail(screen, dims);
     this.stackDetail = new StackDetail(screen, dims);
     this.confirmDialog = new ConfirmDialog(screen);
+    this.runner = new ActionRunner({
+      dialog: this.confirmDialog,
+      runMutation: this.runMutation,
+      refocus: () => {
+        this.tree.focus();
+        this.screen.render();
+      },
+      info: (msg) => this.emitInfo(msg),
+      error: (msg) => this.emitError(msg),
+    });
     this.logViewer = new LogViewer(screen, dims);
 
     this.tree.on('navigate', () => this.emitContext());
@@ -138,6 +165,7 @@ export class StacksTab implements ViewTab {
     this.screen.key(['k'], this.handleK);
     this.screen.key(['S-s'], this.handleShiftS);
     this.screen.key(['d'], this.handleD);
+    this.screen.key(['S-d'], this.handleShiftD);
     this.screen.key(['x'], this.handleX);
 
     this.emitContext();
@@ -162,6 +190,7 @@ export class StacksTab implements ViewTab {
     this.screen.removeKey('k', this.handleK);
     this.screen.removeKey('S-s', this.handleShiftS);
     this.screen.removeKey('d', this.handleD);
+    this.screen.removeKey('S-d', this.handleShiftD);
     this.screen.removeKey('x', this.handleX);
   }
 
@@ -223,7 +252,9 @@ export class StacksTab implements ViewTab {
     if (this.containerDetail.isVisible()) return this.containerDetail.focusedHints() ?? 'detail';
     if (this.stackDetail.isVisible()) return this.stackDetail.focusedHints() ?? 'stack-detail';
     const context = this.treeContext();
-    return this.filterBar.isActive() ? filteredHints(context) : context;
+    const filtered = this.filterBar.isActive();
+    const hints = filtered ? filteredHints(context) : context;
+    return this.marks.size > 0 ? markedHints(hints, this.marks.size, filtered) : hints;
   }
 
   jumpToStack(stackId: string): void {
@@ -255,8 +286,13 @@ export class StacksTab implements ViewTab {
   setData(containers: ContainerInfo[], stacks: Stack[]): void {
     this.containers = containers;
     this.stacks = stacks;
+    this.marks.retain([
+      ...stacks.filter((s) => s.id !== NO_STACK).map((s) => `s:${s.id}`),
+      ...containers.map((c) => `c:${c.id}`),
+    ]);
     this.tree.setData(this.stacks, this.statsCache);
     this.syncCount();
+    drawMarksBox(this.marksBox, this.marks.size);
 
     if (this.containerDetail.isVisible()) {
       const id = this.containerDetail.getContainerId();
@@ -275,9 +311,9 @@ export class StacksTab implements ViewTab {
     this.emitContext();
   }
 
-  /** App's volumes and networks, whenever either listing or the containers change. */
-  setResources(volumes: VolumeInfo[], networks: NetworkInfo[]): void {
-    this.resources = { volumes, networks };
+  /** Every listing, joined, whenever one of them lands. */
+  setWorld(world: DeleteWorld): void {
+    this.world = world;
     this.refreshStackDetail();
   }
 
@@ -312,6 +348,37 @@ export class StacksTab implements ViewTab {
     return isActive(sel.container.status) ? 'stacks-tree-running' : 'stacks-tree-stopped';
   }
 
+  /** Marks or unmarks the row under the cursor, then moves down: a run of rows is a run of Spaces. */
+  private toggleMark(): void {
+    const key = this.tree.selectionKey();
+    if (!key) return;
+    if (key === `s:${NO_STACK}`) {
+      this.emitError(`Cannot mark ${NO_STACK}: not a compose project`);
+      return;
+    }
+    this.tree.list.down(1);
+    this.setMarks(() => this.marks.toggle(key));
+  }
+
+  private setMarks(change: () => void): void {
+    change();
+    this.tree.redraw();
+    drawMarksBox(this.marksBox, this.marks.size);
+    this.emitContext();
+    this.screen.render();
+  }
+
+  /** `d` with rows marked. A marked stack takes its marked services with it, once. */
+  private removeMarked(): void {
+    const stacks = this.stacks.filter((s) => this.marks.has(`s:${s.id}`));
+    const covered = new Set(stacks.flatMap((s) => s.services.map((c) => c.id)));
+    const containers = this.containers.filter((c) => this.marks.has(`c:${c.id}`) && !covered.has(c.id));
+    if (stacks.length + containers.length === 0) return;
+    this.runner.offer(
+      removalDialog({ stacks, containers }, this.world, (key) => this.tree.hiddenByFilter(key)),
+    );
+  }
+
   private syncCount(): void {
     const { shown, total } = this.tree.matchCount();
     this.filterBar.setCount(shown, total);
@@ -327,7 +394,7 @@ export class StacksTab implements ViewTab {
   private refreshStackDetail(): void {
     if (!this.stackDetail.isVisible()) return;
     const stack = this.stacks.find((s) => s.id === this.stackDetail.getStackId());
-    if (stack) this.stackDetail.update(stack, this.resources);
+    if (stack) this.stackDetail.update(stack, this.world);
     else {
       this.stackDetail.hide();
       this.tree.focus();
@@ -344,7 +411,7 @@ export class StacksTab implements ViewTab {
     this.containerDetail.hide();
     this.logViewer.hide();
     if (this.stackDetail.getStackId() !== stack.id || !this.stackDetail.isVisible()) {
-      this.stackDetail.show(stack, this.resources);
+      this.stackDetail.show(stack, this.world);
     }
     this.stackDetail.setFocus(panel.focus);
     this.emitContext();
@@ -389,7 +456,7 @@ export class StacksTab implements ViewTab {
   }
 
   private emitError(err: unknown): void {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errorMessage(err);
     this.errorHandlers.forEach((h) => h(msg));
   }
 
@@ -443,12 +510,12 @@ export class StacksTab implements ViewTab {
     if (!this.active || this.isModalOpen()) return;
     const stack = this.getStackTarget();
     if (stack) {
-      if (this.isProject(stack) && stack.isLive) this.confirmAndRun(stackStopDialog(stack, this.resources));
+      if (this.isProject(stack) && stack.isLive) this.confirmAndRun(stackStopDialog(stack, this.world));
       return;
     }
     const c = this.getActionTarget();
     if (!c || !isActive(c.status)) return;
-    this.confirmAndRun(containerStopDialog(c));
+    this.confirmAndRun(containerStopDialog(c, this.world));
   };
 
   private readonly handleR = () => {
@@ -493,19 +560,35 @@ export class StacksTab implements ViewTab {
       return;
     }
     this.closeDetailForAction();
-    this.runAndRefocus(() => startContainer(c.id));
+    this.runner.run(() => startContainer(c.id));
   };
 
   private readonly handleD = () => {
     if (!this.active || this.isModalOpen()) return;
+    // A panel is about its one subject; the marks are the list's.
+    const panel = this.containerDetail.isVisible() || this.stackDetail.isVisible();
+    if (!panel && this.marks.size > 0) {
+      this.removeMarked();
+      return;
+    }
+    const before = () => this.closeDetailForAction();
     const stack = this.getStackTarget();
     if (stack) {
-      if (this.isProject(stack)) this.confirmAndRun(stackDownDialog(stack, this.resources));
+      this.runner.offer(stackDialog(stack, this.world), before);
       return;
     }
     const c = this.getActionTarget();
-    if (!c || isActive(c.status)) return;
-    this.confirmAndRun(containerRemoveDialog(c));
+    if (!c) {
+      this.emitInfo('Nothing to delete');
+      return;
+    }
+    this.runner.offer(removalDialog(removalOf([c]), this.world), before);
+  };
+
+  private readonly handleShiftD = () => {
+    // Clean-up is about the list; over a panel, that's not what's on screen.
+    if (!this.active || this.isOverlayOpen()) return;
+    this.runner.confirm(stackCleanupDialog(this.tree.wholeStacks(), this.world, this.filterBar.isActive()));
   };
 
   /** `compose start`: no confirm, like starting a container. */
@@ -517,7 +600,7 @@ export class StacksTab implements ViewTab {
     }
     this.closeDetailForAction();
     this.emitInfo(`Starting ${start.count === 1 ? '1 service' : `${start.count} services`} in ${stack.id}…`);
-    this.runAndRefocus(start.run);
+    this.runner.run(start.run);
   }
 
   /** The stack a key acts on: the open stack detail's, else the selected header's. */
@@ -557,28 +640,6 @@ export class StacksTab implements ViewTab {
 
   private confirmAndRun(dialog: ActionDialog): void {
     this.closeDetailForAction();
-    this.confirmDialog.choose({
-      ...dialog,
-      choices: dialog.choices.map(({ pending, run, also, ...choice }) => ({
-        ...choice,
-        onPick: () => {
-          if (pending) this.emitInfo(pending);
-          this.runAndRefocus(run, also);
-        },
-      })),
-      onCancel: () => {
-        this.tree.focus();
-        this.screen.render();
-      },
-    });
-  }
-
-  private runAndRefocus(action: () => Promise<void>, also?: AlsoChanges): void {
-    void this.runMutation(action, also)
-      .catch((err: unknown) => this.emitError(err))
-      .finally(() => {
-        this.tree.focus();
-        this.screen.render();
-      });
+    this.runner.confirm(dialog);
   }
 }

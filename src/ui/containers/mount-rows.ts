@@ -1,11 +1,10 @@
 import type { MountInfo } from '@models/docker';
 import { t } from '@theme';
+import { plural } from '@utils/format';
 import { hostPath, mountOrigin, mountSpec } from '@utils/mounts';
 import { volumeRef } from '@utils/nav-history';
 import { textOption, type CopyOption } from '@ui/copy-menu';
 import type { RefSectionSpec } from '@ui/detail/ref-section';
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Where a mount's data lives, as something you can paste: the host path for a bind. */
 function sourcePath(m: MountInfo): string {

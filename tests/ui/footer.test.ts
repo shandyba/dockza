@@ -20,17 +20,64 @@ describe('filteredHints', () => {
   });
 });
 
+describe('the Cleanup view', () => {
+  it('offers the same keys as a list, but no D: it is what D would clean up towards', () => {
+    const on = keys(filteredHints('cleanup'));
+    for (const key of ['d', 'Space', '/', 'Esc', '[ ]', 'h']) expect(on).toContain(key);
+    expect(on).not.toContain('D');
+  });
+
+  it('counts itself among the views', () => {
+    expect(keys(filteredHints('global'))).toContain('1-6');
+  });
+});
+
+describe('every list offers the same delete keys', () => {
+  const lists = [
+    'stacks-tree-stack',
+    'stacks-tree-stack-live',
+    'stacks-tree-stack-stopped',
+    'stacks-tree-running',
+    'stacks-tree-stopped',
+    'containers-running',
+    'containers-stopped',
+    'images',
+    'volumes',
+    'networks',
+  ] as const;
+
+  it.each(lists)('%s', (context) => {
+    const hints = filteredHints(context).map((h) => `${h.key} ${h.verb}`);
+    expect(hints).toEqual(expect.arrayContaining(['d delete', 'D clean up', 'Space mark']));
+  });
+
+  it.each(['detail', 'stack-detail', 'image-detail', 'volume-detail', 'network-detail'] as const)(
+    '%s offers d, and neither D nor Space',
+    (context) => {
+      const hints = filteredHints(context).map((h) => h.key);
+      expect(hints).toContain('d');
+      expect(hints).not.toContain('D');
+      expect(hints).not.toContain('Space');
+    },
+  );
+});
+
 describe('markedHints', () => {
   const pairs = (hints: Array<{ key: string; verb: string }>) => hints.map((h) => `${h.key} ${h.verb}`);
 
   it('says how many d takes, and adds a and Esc right after Space', () => {
-    expect(pairs(markedHints('images', 3, false)).slice(2, 7)).toEqual([
+    expect(pairs(markedHints('images', 3, false)).slice(2, 8)).toEqual([
       'd delete 3',
+      'D clean up',
       'Space mark',
       'a all',
       'Esc unmark',
       '/ filter',
     ]);
+  });
+
+  it('offers d first on a list with no row shown: its marks are still there', () => {
+    expect(pairs(markedHints('containers-empty', 2, true))[0]).toBe('d delete 2');
   });
 
   it('leaves Esc to the filter while one is on', () => {

@@ -1,3 +1,24 @@
+/** What a mutation needs of a listing's gate. */
+export interface MutationGate {
+  invalidate(): void;
+  force(): Promise<void>;
+}
+
+/**
+ * Runs a docker mutation so that no poll can undo it on screen. Invalidating on both sides is what
+ * stops a deleted row coming back: the leading `invalidate` kills fetches issued *before* the
+ * mutation, and `force` kills those issued *during* it before re-reading the truth. The listings
+ * are read again even when the mutation failed: part of it may have gone through.
+ */
+export async function runWithGates(gates: MutationGate[], action: () => Promise<void>): Promise<void> {
+  for (const g of gates) g.invalidate();
+  try {
+    await action();
+  } finally {
+    await Promise.all(gates.map((g) => g.force()));
+  }
+}
+
 /**
  * Serializes one polled fetch and discards results a mutation has outraced.
  *
@@ -7,7 +28,7 @@
  *
  * `task` must not reject — it reports its own errors (see `App.fetch*`).
  */
-export class RefreshGate {
+export class RefreshGate implements MutationGate {
   private generation = 0;
   private inFlight = 0;
 

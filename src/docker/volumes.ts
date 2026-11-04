@@ -4,20 +4,12 @@ import type { VolumeInfo } from '@models/docker';
 import { COMPOSE_PROJECT_LABEL, COMPOSE_VOLUME_LABEL } from '@utils/compose';
 import { isAnonymousVolume } from '@utils/mounts';
 
-interface DfVolume {
-  Name?: string;
-  UsageData?: { Size?: number } | null;
-}
-
-interface DfPayload {
-  Volumes?: DfVolume[];
-}
-
 /**
  * A volume as the daemon lists it. `users` / `inUse` start empty: who mounts a volume comes from
- * the container listing, which App owns and joins in (`withUsers`).
+ * the container listing, and how big it is from `/system/df`: App owns both and joins them in
+ * (`withUsers`, `withVolumeSizes`).
  */
-export function toVolumeInfo(raw: Dockerode.VolumeInspectInfo, sizeBytes: number): VolumeInfo {
+export function toVolumeInfo(raw: Dockerode.VolumeInspectInfo, sizeBytes = 0): VolumeInfo {
   // Typed as always present, but the daemon sends null for a volume without labels.
   const labels = raw.Labels ?? {};
   const createdAt = (raw as { CreatedAt?: string }).CreatedAt;
@@ -40,21 +32,8 @@ export function toVolumeInfo(raw: Dockerode.VolumeInspectInfo, sizeBytes: number
 
 export async function listVolumes(): Promise<VolumeInfo[]> {
   try {
-    const [volumesResponse, dfData] = await Promise.all([
-      dockerode.listVolumes(),
-      dockerode.df().catch(() => ({ Volumes: [] }) as DfPayload),
-    ]);
-
-    const df = dfData as DfPayload;
-    const dfSizes = new Map<string, number>(
-      (df.Volumes ?? [])
-        .filter((v): v is DfVolume & { Name: string } => typeof v.Name === 'string')
-        .map((v) => [v.Name, v.UsageData?.Size ?? -1]),
-    );
-
-    return (volumesResponse.Volumes ?? [])
-      .sort((a, b) => a.Name.localeCompare(b.Name))
-      .map((vol) => toVolumeInfo(vol, dfSizes.get(vol.Name) ?? -1));
+    const { Volumes } = await dockerode.listVolumes();
+    return (Volumes ?? []).sort((a, b) => a.Name.localeCompare(b.Name)).map((vol) => toVolumeInfo(vol));
   } catch (err) {
     throw new Error(`Failed to list volumes: ${err instanceof Error ? err.message : String(err)}`);
   }

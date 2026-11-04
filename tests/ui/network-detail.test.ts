@@ -1,12 +1,16 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type blessed from 'neo-blessed';
+import * as networksApi from '@docker/networks';
 import type { PanelLoc, ResourceRef } from '@models/nav';
+import { diskModel } from '@utils/disk-usage';
 import { stripTags } from '@utils/format';
 import { NetworkDetail } from '@ui/networks/network-detail';
 import { NetworksTab } from '@ui/networks/networks-tab';
 import type { TabNav } from '@ui/view-tab';
 import { makeNetwork } from '../fixtures';
 import { KEY, makeScreen, press } from './headless';
+
+vi.mock('@docker/networks');
 
 /**
  * Widget tests, against the bar in CONTRIBUTING.md: the list's screen-level ↵ and the open panel's
@@ -101,10 +105,59 @@ describe('Networks: the detail panel over the list', () => {
     expect(opened).toHaveLength(1);
   });
 
-  it('d keeps its guards: a built-in network says why and stays open', () => {
+  describe('a network a container hidden from the listing is on', () => {
+    const side = makeNetwork('side', { orphaned: true });
+    const dialogText = (): string => {
+      const d = (tab as any).confirmDialog;
+      return d.isVisible() ? String(d.box.getText()) : '';
+    };
+
+    beforeEach(() => {
+      tab.setData([side]);
+      tab.setWorld({
+        containers: [],
+        images: [],
+        volumes: [],
+        networks: [side],
+        disk: diskModel(
+          {
+            layersBytes: 0,
+            images: [],
+            containers: [{ id: 'x', name: 'ext', imageId: '', rwBytes: 0, volumes: [], networks: ['side'] }],
+            volumes: [],
+            cache: [],
+          },
+          new Map(),
+        ),
+      });
+    });
+
+    it('d says why, and nothing opens', () => {
+      press(screen, 'd');
+      expect(errors).toEqual(['Cannot delete side: in use by ext, hidden from the listing']);
+      expect(dialogText()).toBe('');
+    });
+
+    it('d with it marked says why, and nothing opens', () => {
+      press(screen, ' ');
+      press(screen, 'd');
+      expect(errors).toEqual(['Cannot delete side: in use by ext, hidden from the listing']);
+      expect(dialogText()).toBe('');
+    });
+
+    it('D leaves it out', () => {
+      press(screen, 'D');
+      expect(dialogText()).toMatch(/Orphaned\s+none/);
+      expect(dialogText()).toMatch(/All unused\s+none/);
+      press(screen, 'o');
+      expect(networksApi.removeNetwork).not.toHaveBeenCalled();
+    });
+  });
+
+  it('d on a built-in network says why and stays open', () => {
     press(screen, KEY.enter);
     press(screen, 'd');
-    expect(errors).toEqual(['Built-in network — cannot delete']);
+    expect(errors).toEqual(['Cannot delete bridge: built-in network']);
     expect(tab.isOverlayOpen()).toBe(true);
   });
 

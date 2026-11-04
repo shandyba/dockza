@@ -19,13 +19,18 @@ You'll need a running Docker daemon to exercise changes against real containers,
 src/
   cli.ts                  Entry point. Boots App, owns the only process.exit().
   theme.ts                Color palette (C) + tag helpers (t.purple(...), etc.).
-  docker/                 Dockerode wrappers. Pure transformations live alongside.
+  docker/                 Dockerode wrappers. Pure transformations live alongside. cascade.ts removes
+                          what a deletion takes, in the order the daemon allows. disk.ts reads
+                          `/system/df` and clears the build cache.
   models/docker.ts        Shared types: ContainerInfo, ImageInfo, VolumeInfo, ...
   models/nav.ts           Navigation types: ViewId, ResourceRef, Location (a screen to go back to).
   utils/                  Pure helpers: format, stats, status, stacks, term-caps, env-vars,
                           viewport, clipboard (strategy selection + an injectable spawn),
                           mounts, ports, compose (labels), list-cells (`● name +N` summaries),
-                          nav-history (back / forward), and the joins App applies across
+                          nav-history (back / forward), marks (rows marked on a list), deletion
+                          (what a deletion takes along, and what stops it), disk-usage (what a set
+                          of objects frees), cleanup (each object's group, and what a pick removes),
+                          cleanup-tree (the Cleanup view's rows), and the joins App applies across
                           listings: volume-users, image-users, network-users, outdated,
                           orphans, container-links, provenance.
   ui/                     neo-blessed widgets.
@@ -33,9 +38,12 @@ src/
     router.ts             Every navigation (views, panels, links, back / forward) and its history.
     view-tab.ts           The ViewTab contract each view implements, and TabNav, how it navigates.
     widgets.ts            Shared factories + Dims interface.
-    resource-list-tab.ts  Shared base for the simple list views: marks, bulk delete, an optional
-                          clean-up (`D`) and detail panel.
-    bulk-actions.ts       The dialogs that delete several rows at once (marked, or by kind).
+    resource-list-tab.ts  Shared base for the simple list views: marks, delete, clean-up (`D`) and
+                          an optional detail panel, given a delete policy.
+    action-runner.ts      The one way a tab asks about a mutation, runs it and reports on it.
+    delete-dialogs.ts     What `d` comes to for every kind of object: a dialog, or why there is none.
+    bulk-actions.ts       Deleting rows one after another, and the `D` dialog by kind.
+    mark-keys.ts          Space, `a` and Esc on a list, its gutter and its `N marked`.
     top-bar.ts            One-row header (socket, version, counters, stats).
     footer.ts             One-row context-aware key hints + last-refresh ticker.
     side-rail.ts          28-col left rail: views + live stacks.
@@ -51,6 +59,7 @@ src/
     images/               Images tab + image detail (+ its USED BY spec).
     volumes/              Volumes tab + volume detail (+ its RELATED rows and USED BY spec).
     networks/             Networks tab + network detail (+ its RELATED rows and USED BY spec).
+    cleanup/              Cleanup tab + how a row of its tree reads.
 tests/                    Vitest tests parallel to src/. Pure logic only.
 ```
 
@@ -77,21 +86,50 @@ Imports use TypeScript path aliases (`@docker/*`, `@ui/*`, `@utils/*`, `@models/
 - **New detail views build on `DetailPanel`** (`src/ui/detail/`). A list of references to other objects is a `RefSection` given a spec, as data: a row's cells, where `Enter` takes it, what `y` copies. A reference the subject has exactly one of (its image, its stack) is a row in its RELATED section instead (`relatedRows`, rows built by the detail), so `Tab` reaches all of them in one stop. That keeps links looking and behaving the same everywhere.
 - **Joins happen in App, before data reaches a tab.** Who uses an image, volume or network, which containers are outdated, orphans, links between containers: each is a pure function in `src/utils/` that App applies to its listings, so a tab only ever renders what it is given.
 - **Untrusted text** (env values, names, docker errors) goes into tagged content through `displaySafe` / `oneLine` and `escapeTags` from `src/utils/format.ts`, so it can neither inject terminal sequences nor be read as blessed tags. Measure and pad before escaping.
-- **Tabs never fetch.** `src/ui/app.ts` is the only module that imports `list*` from `@docker/*`; it owns every listing and pushes results in through `setData`. Mutations go through the `RunMutation` callback App injects into each tab, which invalidates in-flight polls (via `src/utils/refresh-gate.ts`) and refetches — otherwise a poll that straddles the mutation writes its pre-mutation snapshot back over the result. `grep -rn "listContainers\|listImages\|listVolumes\|listNetworks" src/ui` must match only `app.ts`.
+- **Tabs never fetch.** `src/ui/app.ts` is the only module that imports `list*` from `@docker/*`; it owns every listing and pushes results in through `setData`, and every listing joined through `setWorld`. Mutations go through the `RunMutation` callback App injects into each tab, which invalidates in-flight polls (via `runWithGates` in `src/utils/refresh-gate.ts`) and refetches — otherwise a poll that straddles the mutation writes its pre-mutation snapshot back over the result. `grep -rn "listContainers\|listImages\|listVolumes\|listNetworks\|readDiskUsage\|readImageLayers" src/ui` must match only `app.ts`.
+
+## Deleting things
+
+Every view deletes the same way, and whatever cleans up in bulk builds on the same rules. They come from what the daemon actually does, which is not always what you'd guess.
+
+- **Every delete is a dialog builder in `delete-dialogs.ts`, run by `ActionRunner`.** A builder is pure up to its choices' `run`, and returns a dialog or `{ blocked }`. No tab has its own confirm path or its own way to run a mutation.
+- **"In use" counts stopped containers, and the client has to enforce it.** The daemon refuses to delete a volume any container mounts, but it lets a network go with a stopped container attached (that container then fails to start), and lets a container go while another runs with `--network container:` in it (that one fails on its next restart). `blockedReason` and `settleRemoval` are what stop those. A container hidden from the listing counts too: `hiddenOnNetworks` keeps its network out of `leftovers`, and a network's `never` says why it can't go. Where a hidden container holds an image or a volume, the daemon's refusal protects it.
+- **Images and volumes never get `force`.** By ID, `force` deletes an image from under a stopped container. To remove a whole image, untag all but one by name, then delete by ID (`imageRemovalSteps`): the daemon's refusal is then what protects a container created since the last poll. A container's `force` applies only to the container going, and only `removeAll`'s `stop` list gets it: see the next point.
+- **A poll's "stopped" may be stale, so only what a dialog said it stops is forced.** Every other removal gets `force: false`, so one started since is refused, not killed. A refusal is a normal outcome: once a container has failed to go, `removeAll` skips networks and images (the daemon doesn't protect a network from a stopped user, and `removeImageRefs` takes tags by name before the ID is refused). Volumes still run, because the daemon refuses those itself.
+- **Things go along only through `leftovers`.** A resource goes only if every user, stopped ones included, is going. An image with several tags loses only the tags its containers were created from. Built-in networks never go. Named volumes go only on a pick whose line names them.
+- **`also` comes from `alsoFor`,** never by hand, so a cascade reads every listing it changed.
+- **Dialog keys mean one thing.** `y` is the safest pick and picking is the confirmation; `v` adds volumes, `i` images, `a` everything, `c` takes stopped containers along, digits pick an image's other tags. `D` kinds: `d` dangling, `o` orphaned, `u` unused. Reuse a letter only for what it already means.
+- **A key that is offered is never silent.** It opens a dialog or says `Cannot delete <name>: <reason>` in the footer, and an `[d]` in a panel greys out only where no dialog would open.
+- **Marks live on the list; a panel is about its one subject.** `d` over a panel ignores them, and `D` is ignored there. Marks are by key, so they survive polls, filters and view switches. A row that is blocked or fails to go stays marked. `bindMarkKeys` runs before the list's `FilterBar`, so Esc clears the filter first and the marks second.
+
+### Reclaiming disk
+
+The Cleanup view is another route to the same machinery: same keys, a dialog builder (`reclaimDialog`), `ActionRunner`. Its figures promise what really gets freed, which takes more than the daemon says:
+
+- **Every figure comes from `reclaim`,** a row's, a kind's, a group's and the running total alike, so they can't disagree. Never show the daemon's `Reclaimable`: it is the sum of unique bytes of unused images, so it leaves out layers shared only among them. `freedImages` works from sets of layers instead.
+- **Shared layers are estimates, and read as such.** The daemon gives no layer sizes. `RootFS.Layers` and non-zero `/history` sizes line up for most images, scaled to the image's `SharedSize`. An image that doesn't line up adds nothing, and a layer counts only once every image holding it is going, those in use included. Until every image is read, no shared bytes count. Errors must run low.
+- **A built image frees little while the build cache holds its layers.** `LayersSize` drops; the disk doesn't. Without the cache selected, a built image counts `max(0, B − held)`, and the rest is `upTo`. A run reads back through `usedBytes`, which doesn't fall when bytes merely move into the cache.
+- **Images go before the build cache.** A record with `Shared` can't be pruned until its image is gone, and then it can.
+- **`pruneBuildCache` is the only prune dockza calls.** Object prunes delete whatever qualifies when they run, including things created since the screen was drawn, so they can't honour a selection. `filters.id` on `/build/prune` is not a selector: with `all` it takes the whole unshared cache, so the cache goes whole, as one row. It goes through the modem, because dockerode's `pruneBuilder` drops its options.
+- **Classify from `/system/df` as well as the listing.** Docker Desktop hides its extensions' containers from `/containers/json`; df counts them, mounts and all. What they use is In use (`hiddenContainers`); the networks they're on aren't listed at all (`hiddenOnNetworks`).
+- **Nothing is forced, and nothing is stopped.** The rule for a stale "stopped" under [Deleting things](#deleting-things) holds with no `stop` list at all: every container gets `force: false`. Rows that needed it gone are skipped, each with why. `rm -v` is never used here: volumes are named explicitly.
+- **A failure stays on its row.** Footer messages expire, so `failures` holds the reason until the row's mark changes or the next run.
+- **App owns all of it.** df has its own `diskGate` on the 10 s tick. A failed read keeps the last good one and says so; with none yet, the view gives the reason in place of its rows. Both go on trying on the tick. Layers are read once per image, and only from the first time the view opens. Cleanup's `RunMutation` waits for df, and for every gate, since a clean-up can touch every listing. Any other mutation that reads the containers again reads df too, without waiting: until it lands, a container just removed would still look hidden and hold on to what it used.
 
 ## Tests
 
 Vitest, with `tests/` mirroring `src/`. We test:
 
-- Pure functions (`format`, `stats`, `status`, `stacks`, `term-caps`, `env-vars`, `viewport`, `mounts`, `ports`, `compose`, `list-cells`, `nav-history`), and the joins (`volume-users`, `image-users`, `network-users`, `outdated`, `orphans`, `container-links`, `provenance`).
+- Pure functions (`format`, `stats`, `status`, `stacks`, `term-caps`, `env-vars`, `viewport`, `mounts`, `ports`, `compose`, `list-cells`, `nav-history`, `marks`, `deletion`, `disk-usage`, `cleanup`, `cleanup-tree`, `refresh-gate`), and the joins (`volume-users`, `image-users`, `network-users`, `outdated`, `orphans`, `container-links`, `provenance`).
 - `clipboard`, with the platform, environment and `spawn` injected, so every platform's strategy runs on any CI host.
 - `env-section` and `ref-section` (the detail panel's sections), which are blessed-free.
 - The `router`, against fake tabs: history steps, snapshots, inert states, targets that have gone.
-- Pure transformations from dockerode payloads (`toContainerInfo`, `toContainerStats`, `toImageInfo`, `toImageInspect`, `toVolumeInfo`, `toNetworkInfo`).
+- `delete-dialogs`, `bulk-actions` and `cascade`, with the docker layer mocked: which keys each object offers, what each pick takes, in what order, and what a failure leaves. `pruneBuildCache` too, since what dockerode would send isn't what it was asked.
+- Pure transformations from dockerode payloads (`toContainerInfo`, `toContainerStats`, `toImageInfo`, `toImageInspect`, `toHistorySizes`, `toVolumeInfo`, `toNetworkInfo`, `toDiskUsage`).
 
 We intentionally **do not** test blessed widgets (they need a real terminal) or thin try/catch shells around dockerode IO (testing them tests the mock). When you add a new pure utility, add tests next to it.
 
-The one deliberate exception is `tests/ui/resource-list-tab.test.ts`: the stale-poll regression it guards lives in the seam between a tab and App's poller, so it has to drive a real tab. It builds the screen with injected `PassThrough` streams (`isTTY`, explicit `columns`/`rows`, stubbed `setRawMode`) — under a pipe blessed reports 1×1 and layout-dependent code degenerates. Keep new widget tests to that bar: only when the behaviour cannot be reached from a pure unit. `tests/ui/container-detail.test.ts` meets it too. It covers the copy menu holding the keyboard while a tab's screen keys stay registered, and blessed's own wrapping of the panel's lines. So do `tests/ui/containers-tab-nav.test.ts` and the detail tests (`volume-detail`, `image-detail`, `network-detail`, `stack-detail`, `log-viewer-nav`): a tab's screen-level `Enter` and its open panel's own `Enter` meet in blessed's key routing (screen first, then the focused box), and the stray-`hide()` hazard above lives in blessed's emitter. `tests/ui/list-rows.test.ts` guards blessed's own wrapping: a list row as wide as its item, with a space near its end, wraps onto a line the one-row item never shows. `tests/ui/filter.test.ts` drives the filter on real tabs: while it is typed, the input holds the keyboard (`grabKeys`), so a view's `d` or `q` must land in the query, and the arrow keys must still reach the list. All of them share the headless screen in `tests/ui/headless.ts`, whose `press()` sends raw bytes through blessed's real key parser (`screen.emit('key …')` would bypass `grabKeys` and the parser).
+The one deliberate exception is `tests/ui/resource-list-tab.test.ts`: the stale-poll regression it guards lives in the seam between a tab and App's poller, so it has to drive a real tab. It builds the screen with injected `PassThrough` streams (`isTTY`, explicit `columns`/`rows`, stubbed `setRawMode`) — under a pipe blessed reports 1×1 and layout-dependent code degenerates. Keep new widget tests to that bar: only when the behaviour cannot be reached from a pure unit. `tests/ui/container-detail.test.ts` meets it too. It covers the copy menu holding the keyboard while a tab's screen keys stay registered, and blessed's own wrapping of the panel's lines. So do `tests/ui/containers-tab-nav.test.ts` and the detail tests (`volume-detail`, `image-detail`, `network-detail`, `stack-detail`, `log-viewer-nav`): a tab's screen-level `Enter` and its open panel's own `Enter` meet in blessed's key routing (screen first, then the focused box), and the stray-`hide()` hazard above lives in blessed's emitter. `tests/ui/list-rows.test.ts` guards blessed's own wrapping: a list row as wide as its item, with a space near its end, wraps onto a line the one-row item never shows. `tests/ui/filter.test.ts` drives the filter on real tabs: while it is typed, the input holds the keyboard (`grabKeys`), so a view's `d` or `q` must land in the query, and the arrow keys must still reach the list. `tests/ui/marks.test.ts`, `tests/ui/stack-actions.test.ts` and `tests/ui/cleanup-tab.test.ts` drive the delete keys: Space and `a` on the list, one Esc shared with the filter, `d` and `D` on the screen under a dialog or panel that owns the keyboard, a stack header against its services under the filter, and a followed row coming back with its marks. All of them share the headless screen in `tests/ui/headless.ts`, whose `press()` sends raw bytes through blessed's real key parser (`screen.emit('key …')` would bypass `grabKeys` and the parser).
 
 ```bash
 npm test               # one-shot

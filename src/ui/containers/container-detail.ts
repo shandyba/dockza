@@ -242,7 +242,7 @@ export class ContainerDetail {
 
   private actionsLine(c: ContainerInfo): string {
     if (isActive(c.status)) {
-      return `  ${t.red('[s] Stop')}  ${t.green('[r] Restart')}  ${t.orange('[k] Kill')}  ${t.purple('[x] Shell')}  ${t.cyan('[l] Logs')}  ${t.yellow('[e] Env')}  ${t.aqua('[y] Copy')}  ${t.comment('Esc close')}`;
+      return `  ${t.red('[s] Stop')}  ${t.green('[r] Restart')}  ${t.orange('[k] Kill')}  ${t.red('[d] Remove')}  ${t.purple('[x] Shell')}  ${t.cyan('[l] Logs')}  ${t.yellow('[e] Env')}  ${t.aqua('[y] Copy')}  ${t.comment('Esc close')}`;
     }
     return `  ${t.green('[S] Start')}  ${t.red('[d] Remove')}  ${t.cyan('[l] Logs')}  ${t.yellow('[e] Env')}  ${t.aqua('[y] Copy')}  ${t.comment('Esc close')}`;
   }

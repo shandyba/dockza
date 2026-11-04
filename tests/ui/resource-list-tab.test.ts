@@ -45,13 +45,9 @@ function makeConfig(remove: (item: Item) => Promise<void>): ResourceListConfig<I
   return {
     view: 'images',
     footer: 'images',
-    noun: 'item',
-    remove,
+    delete: { noun: 'item', nameOf: (item) => item.name, remove, usersOf: () => [], cleanups: [] },
     getKey: (item) => item.id,
     emptyMessage: 'No items',
-    confirmTitle: 'Remove item?',
-    confirmLabel: (item) => item.name,
-    guards: [],
     columns: [{ header: 'NAME', weight: 0, render: (item) => item.name }],
     filterFields: (item) => [item.name],
   };

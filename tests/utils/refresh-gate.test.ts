@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RefreshGate } from '@utils/refresh-gate';
+import { RefreshGate, runWithGates, type MutationGate } from '@utils/refresh-gate';
 
 /** A promise plus its resolver, so a test can decide exactly when a fetch lands. */
 function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } {
@@ -146,5 +146,50 @@ describe('RefreshGate', () => {
 
     expect(started).toBe(0);
     expect(gate.isCurrent(gate.token())).toBe(true);
+  });
+});
+
+describe('runWithGates', () => {
+  function gate(log: string[], name: string): MutationGate {
+    return {
+      invalidate: () => log.push(`invalidate ${name}`),
+      force: async () => {
+        log.push(`force ${name}`);
+      },
+    };
+  }
+
+  it('invalidates every gate, runs, then forces every gate', async () => {
+    const log: string[] = [];
+    await runWithGates([gate(log, 'a'), gate(log, 'b')], async () => {
+      log.push('run');
+    });
+    expect(log).toEqual(['invalidate a', 'invalidate b', 'run', 'force a', 'force b']);
+  });
+
+  it('forces them even when the action fails, and lets the failure through', async () => {
+    const log: string[] = [];
+    await expect(
+      runWithGates([gate(log, 'a')], async () => {
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(log).toEqual(['invalidate a', 'force a']);
+  });
+
+  it('a poll straddling the mutation is dropped; the forced read lands', async () => {
+    const applied: string[] = [];
+    const stale = deferred<string>();
+    const listings = [stale.promise, Promise.resolve('after')];
+    const g = new RefreshGate(async (token) => {
+      const value = await listings.shift();
+      if (g.isCurrent(token) && value) applied.push(value);
+    });
+    const poll = g.poll();
+    await runWithGates([g], async () => {});
+    stale.resolve('before');
+    await poll;
+    await flush();
+    expect(applied).toEqual(['after']);
   });
 });

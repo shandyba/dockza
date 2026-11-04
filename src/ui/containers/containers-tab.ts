@@ -1,26 +1,30 @@
 import type blessed from 'neo-blessed';
 import { startContainer } from '@docker/containers';
-import type { ContainerInfo, ContainerStats } from '@models/docker';
+import type { ContainerInfo, ContainerStats, DeleteWorld } from '@models/docker';
 import type { Location, PanelLoc, ResourceRef } from '@models/nav';
 import { t } from '@theme';
 import { containerFilterFields, filterItems } from '@utils/filter';
-import { escapeTags } from '@utils/format';
+import { removalOf } from '@utils/deletion';
+import { errorMessage, escapeTags } from '@utils/format';
+import { Marks } from '@utils/marks';
 import { containerRef } from '@utils/nav-history';
 import { isActive } from '@utils/status';
 import { openExternalShell } from '@utils/external-terminal';
 import { ContainerList } from '@ui/containers/container-list';
 import type { RowStats } from '@ui/containers/container-list';
 import { ContainerDetail } from '@ui/containers/container-detail';
+import { ActionRunner } from '@ui/action-runner';
 import { ConfirmDialog, type ActionDialog } from '@ui/containers/confirm-dialog';
+import { containerCleanupDialog, removalDialog } from '@ui/delete-dialogs';
 import {
   containerKillDialog,
-  containerRemoveDialog,
   containerRestartDialog,
   containerStopDialog,
 } from '@ui/containers/container-actions';
 import { LogViewer } from '@ui/containers/log-viewer';
 import { FilterBar } from '@ui/filter-bar';
-import { filteredHints, type FooterHints } from '@ui/footer';
+import { filteredHints, markedHints, type FooterHints } from '@ui/footer';
+import { bindMarkKeys, createMarksBox, drawMarksBox } from '@ui/mark-keys';
 import type { TabNav, ViewTab } from '@ui/view-tab';
 import type { Dims, RunMutation } from '@ui/widgets';
 
@@ -33,6 +37,8 @@ export class ContainersTab implements ViewTab {
   private containerList: ContainerList;
   private containerDetail: ContainerDetail;
   private confirmDialog: ConfirmDialog;
+  private runner: ActionRunner;
+  private marksBox: blessed.Widgets.BoxElement;
   private logViewer: LogViewer;
   private filterBar: FilterBar;
 
@@ -42,6 +48,10 @@ export class ContainersTab implements ViewTab {
   private selectedIndex = 0;
   private active = false;
   private statsCache = new Map<string, ContainerStats>();
+  /** Container IDs. */
+  private readonly marks = new Marks();
+  /** Everything App lists, joined: what a deletion looks at to know what else it touches. */
+  private world: DeleteWorld = { containers: [], images: [], volumes: [], networks: [] };
 
   private contextHandlers: Handler[] = [];
   private errorHandlers: MessageHandler[] = [];
@@ -61,29 +71,14 @@ export class ContainersTab implements ViewTab {
 
   private confirmAndRun(dialog: ActionDialog): void {
     this.closeDetailForAction();
-    const done = () => {
-      this.containerList.focus();
-      this.screen.render();
-    };
-    this.confirmDialog.choose({
-      ...dialog,
-      choices: dialog.choices.map((choice) => ({
-        ...choice,
-        onPick: () => {
-          void this.runMutation(choice.run, choice.also)
-            .catch((err: unknown) => this.emitError(err))
-            .finally(done);
-        },
-      })),
-      onCancel: done,
-    });
+    this.runner.confirm(dialog);
   }
 
   private readonly handleS = () => {
     if (!this.active || this.isModalOpen()) return;
     const c = this.getActionTarget();
     if (!c || !isActive(c.status)) return;
-    this.confirmAndRun(containerStopDialog(c));
+    this.confirmAndRun(containerStopDialog(c, this.world));
   };
 
   private readonly handleR = () => {
@@ -116,19 +111,28 @@ export class ContainersTab implements ViewTab {
       return;
     }
     this.closeDetailForAction();
-    void this.runMutation(() => startContainer(c.id))
-      .catch((err: unknown) => this.emitError(err))
-      .finally(() => {
-        this.containerList.focus();
-        this.screen.render();
-      });
+    this.runner.run(() => startContainer(c.id));
   };
 
   private readonly handleD = () => {
     if (!this.active || this.isModalOpen()) return;
+    // A detail is about its one subject; the marks are the list's.
+    if (!this.containerDetail.isVisible() && this.marks.size > 0) {
+      this.removeMarked();
+      return;
+    }
     const c = this.getActionTarget();
-    if (!c || isActive(c.status)) return;
-    this.confirmAndRun(containerRemoveDialog(c));
+    if (!c) {
+      this.infoHandlers.forEach((h) => h('Nothing to delete'));
+      return;
+    }
+    this.runner.offer(removalDialog(removalOf([c]), this.world), () => this.closeDetailForAction());
+  };
+
+  private readonly handleShiftD = () => {
+    // Clean-up is about the list; over a panel, that's not what's on screen.
+    if (!this.active || this.isOverlayOpen()) return;
+    this.runner.confirm(containerCleanupDialog(this.shown, this.filterBar.isActive()));
   };
 
   private readonly handleX = () => {
@@ -158,7 +162,27 @@ export class ContainersTab implements ViewTab {
     this.containerList = new ContainerList(screen, dims);
     this.containerDetail = new ContainerDetail(screen, dims);
     this.confirmDialog = new ConfirmDialog(screen);
+    this.runner = new ActionRunner({
+      dialog: this.confirmDialog,
+      runMutation: this.runMutation,
+      refocus: () => {
+        this.containerList.focus();
+        this.screen.render();
+      },
+      info: (msg) => this.infoHandlers.forEach((h) => h(msg)),
+      error: (msg) => this.emitError(msg),
+    });
     this.logViewer = new LogViewer(screen, dims);
+    // After the list, so it draws over its top border.
+    this.marksBox = createMarksBox(this.containerList.list.parent as blessed.Widgets.Node);
+    bindMarkKeys(this.containerList.list, {
+      toggle: () => this.toggleMark(),
+      toggleAll: () => this.setMarks(() => this.marks.toggleAll(this.shown.map((c) => c.id))),
+      filterActive: () => this.filterBar.isActive(),
+      clear: () => {
+        if (this.marks.size > 0) this.setMarks(() => this.marks.clear());
+      },
+    });
     this.filterBar = new FilterBar(screen, this.containerList.list);
 
     this.containerList.on('select', (container) => {
@@ -211,6 +235,7 @@ export class ContainersTab implements ViewTab {
     this.screen.key(['k'], this.handleK);
     this.screen.key(['S-s'], this.handleShiftS);
     this.screen.key(['d'], this.handleD);
+    this.screen.key(['S-d'], this.handleShiftD);
     this.screen.key(['x'], this.handleX);
 
     this.emitContext();
@@ -232,6 +257,7 @@ export class ContainersTab implements ViewTab {
     this.screen.removeKey('k', this.handleK);
     this.screen.removeKey('S-s', this.handleShiftS);
     this.screen.removeKey('d', this.handleD);
+    this.screen.removeKey('S-d', this.handleShiftD);
     this.screen.removeKey('x', this.handleX);
   }
 
@@ -298,7 +324,9 @@ export class ContainersTab implements ViewTab {
       : isActive(c.status)
         ? 'containers-running'
         : 'containers-stopped';
-    return this.filterBar.isActive() ? filteredHints(context) : context;
+    const filtered = this.filterBar.isActive();
+    const hints = filtered ? filteredHints(context) : context;
+    return this.marks.size > 0 ? markedHints(hints, this.marks.size, filtered) : hints;
   }
 
   cleanup(): void {
@@ -318,6 +346,7 @@ export class ContainersTab implements ViewTab {
 
   setData(containers: ContainerInfo[]): void {
     this.containers = containers;
+    this.marks.retain(containers.map((c) => c.id));
     this.renderList();
 
     if (this.containerDetail.isVisible()) {
@@ -333,6 +362,10 @@ export class ContainersTab implements ViewTab {
     }
 
     this.emitContext();
+  }
+
+  setWorld(world: DeleteWorld): void {
+    this.world = world;
   }
 
   updateStats(id: string, stats: ContainerStats): void {
@@ -369,9 +402,33 @@ export class ContainersTab implements ViewTab {
     const empty =
       this.containers.length === 0 ? 'No containers' : `No matches for ${t.fg(escapeTags(query.trim()))}`;
     const targetIdx = this.selectedIndex;
-    this.containerList.setData(this.shown, listStats, empty);
+    this.containerList.setData(this.shown, listStats, empty, (id) => this.marks.has(id));
     this.containerList.list.select(targetIdx);
     this.filterBar.setCount(this.shown.length, this.containers.length);
+    drawMarksBox(this.marksBox, this.marks.size);
+  }
+
+  /** Marks or unmarks the row under the cursor, then moves down: a run of rows is a run of Spaces. */
+  private toggleMark(): void {
+    const c = this.containerList.getSelected();
+    if (!c) return;
+    this.containerList.list.down(1);
+    this.setMarks(() => this.marks.toggle(c.id));
+  }
+
+  private setMarks(change: () => void): void {
+    change();
+    this.renderList();
+    this.emitContext();
+    this.screen.render();
+  }
+
+  /** `d` with rows marked: all of them, hidden by the filter or not, but for those that can't go. */
+  private removeMarked(): void {
+    const marked = this.containers.filter((c) => this.marks.has(c.id));
+    if (marked.length === 0) return;
+    const shown = new Set(this.shown.map((c) => `c:${c.id}`));
+    this.runner.offer(removalDialog(removalOf(marked), this.world, (key) => !shown.has(key)));
   }
 
   private openPanel(): PanelLoc | undefined {
@@ -428,7 +485,7 @@ export class ContainersTab implements ViewTab {
   }
 
   private emitError(err: unknown): void {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errorMessage(err);
     this.errorHandlers.forEach((h) => h(msg));
   }
 }

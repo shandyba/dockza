@@ -1,6 +1,5 @@
 import type { ContainerInfo, NetworkInfo, VolumeInfo } from '@models/docker';
 import { COMPOSE_PROJECT_LABEL } from '@utils/compose';
-import { anonymousVolumes } from '@utils/mounts';
 
 export const NO_STACK = '(no stack)';
 const DEFAULT_NETWORK_SUFFIX = '_default';
@@ -144,32 +143,4 @@ export function startWaves(containers: ContainerInfo[]): ContainerInfo[][] {
     rest = rest.filter((c) => !wave.includes(c));
   }
   return waves;
-}
-
-/** What taking a stack down removes, as `docker compose down` would, and with `-v`. */
-export interface StackDownPlan {
-  containers: ContainerInfo[];
-  /** Its networks, the default one included. */
-  networks: NetworkInfo[];
-  /** The named volumes its project created: deleted only with `-v`. */
-  volumes: VolumeInfo[];
-  /** Anonymous volumes its containers mount: deleted only with `-v`. */
-  anonymous: string[];
-  /** Its volumes and networks a container outside the stack still uses: kept either way. */
-  shared: number;
-}
-
-export function stackDownPlan(stack: Stack, all: StackResources): StackDownPlan {
-  const own = stackResources(stack, all);
-  const ids = new Set(stack.services.map((c) => c.id));
-  const onlyOurs = (users: Array<{ id: string }>): boolean => users.every((u) => ids.has(u.id));
-  const networks = own.networks.filter((n) => onlyOurs(n.users));
-  const volumes = own.volumes.filter((v) => onlyOurs(v.users));
-  return {
-    containers: stack.services,
-    networks,
-    volumes,
-    anonymous: anonymousVolumes(stack.services),
-    shared: own.networks.length - networks.length + own.volumes.length - volumes.length,
-  };
 }

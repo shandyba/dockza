@@ -1,6 +1,8 @@
 import blessed from 'neo-blessed';
 import { C } from '@theme';
+import type { AlsoChanges } from '@models/docker';
 import type { CharWidth } from '@utils/format';
+
 type Parent = blessed.Widgets.Screen | blessed.Widgets.BoxElement;
 
 /**
@@ -15,12 +17,6 @@ export interface Dims {
   left: number | string;
   width: number | string;
   height: number | string;
-}
-
-/** Listings besides the tab's own that a mutation changes: a stack's `down` removes its networks too. */
-export interface AlsoChanges {
-  volumes?: boolean;
-  networks?: boolean;
 }
 
 /** Runs a docker mutation and refetches the affected data before resolving. Supplied by App. */

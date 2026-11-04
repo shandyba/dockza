@@ -1,7 +1,7 @@
 import blessed from 'neo-blessed';
 import { C, t } from '@theme';
 import { escapeTags, visualLength } from '@utils/format';
-import type { AlsoChanges } from '@ui/widgets';
+import type { AlsoChanges } from '@models/docker';
 
 /** One way to answer the dialog, picked by its key. */
 export interface Choice {
@@ -23,22 +23,19 @@ interface ChooseOptions {
   onCancel: () => void;
 }
 
-interface ShowOptions {
-  title: string;
-  message: string;
-  danger?: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}
-
 /** A choice that runs a docker mutation, and what else it changes besides the tab's own listing. */
 export interface ActionChoice extends Omit<Choice, 'onPick'> {
   run: () => Promise<void>;
   also?: AlsoChanges;
   /** Said in the footer as it starts, for one that takes a while (a whole stack). */
   pending?: string;
-  /** Said in the footer once it succeeded, where the list alone wouldn't show it (many rows gone). */
-  done?: string;
+  /**
+   * Said in the footer once it succeeded, where the list alone wouldn't show it (many rows gone). As
+   * a function it is read after the listings were read again, so it can say what they now say.
+   */
+  done?: string | (() => string);
+  /** Said in the footer in place of the error when it failed, read the same way. */
+  failed?: () => string;
 }
 
 /** A dialog whose every choice runs a mutation: what the container and stack actions build. */
@@ -112,15 +109,6 @@ export class ConfirmDialog {
 
     this.box.on('keypress', this.handleKey);
     this.box.on('blur', this.handleBlur);
-  }
-
-  /** Yes or no. */
-  show(options: ShowOptions): void {
-    const danger = options.danger ?? false;
-    this.choose({
-      ...options,
-      choices: [{ key: 'y', label: danger ? 'Yes, proceed' : 'Yes', danger, onPick: options.onConfirm }],
-    });
   }
 
   /** One of several ways, each on its own line; `y` should be the safest. */
