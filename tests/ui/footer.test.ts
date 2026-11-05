@@ -28,7 +28,7 @@ describe('the Cleanup view', () => {
   });
 
   it('counts itself among the views', () => {
-    expect(keys(filteredHints('global'))).toContain('1-6');
+    expect(keys(filteredHints('global'))).toContain('0-5');
   });
 });
 

@@ -44,8 +44,6 @@ import { VolumesTab } from '@ui/volumes/volumes-tab';
 import { NetworksTab } from '@ui/networks/networks-tab';
 import { CleanupTab } from '@ui/cleanup/cleanup-tab';
 
-const VIEW_ORDER: ViewId[] = ['stacks', 'containers', 'images', 'volumes', 'networks', 'cleanup'];
-
 export class App {
   private screen: blessed.Widgets.Screen;
   private topBar: TopBar;
@@ -206,17 +204,11 @@ export class App {
       this.render();
     });
 
-    this.rail.on('view-change', (id) => {
-      if (!this.canSwitchView()) return;
-      this.router.switchTo(id);
-    });
+    this.rail.on('view-change', (id) => this.goToView(id));
+    this.rail.on('stack-jump', (stackId) => this.goToStack(stackId, true));
 
-    this.rail.on('stack-jump', (stackId) => {
-      if (!this.canSwitchView()) return;
-      if (!this.router.switchTo('stacks')) return;
-      this.stacksTab.jumpToStack(stackId);
-      this.render();
-    });
+    // Ahead of the handlers below, which render: the rail's stack stop goes where the tree's cursor goes.
+    this.stacksTab.on('context', () => this.rail.followStack(this.stacksTab.selectedStackId()));
 
     // Polls re-emit `context` every few seconds; only the active view's hints reach the footer, and
     // they come from the tab's own state, so an open panel or log viewer keeps its hints.
@@ -275,15 +267,11 @@ export class App {
 
   private setupKeys(): void {
     // Inside a panel Tab moves between its sections: that's the panel's own key, so stay out.
-    this.screen.key('tab', () => this.cycleView(1));
-    this.screen.key('S-tab', () => this.cycleView(-1));
+    this.screen.key('tab', () => this.walkRail(1));
+    this.screen.key('S-tab', () => this.walkRail(-1));
 
-    for (let i = 0; i < VIEW_ORDER.length; i++) {
-      const view = VIEW_ORDER[i];
-      this.screen.key(String(i + 1), () => {
-        if (!this.canSwitchView()) return;
-        this.router.switchTo(view);
-      });
+    for (const { id, key } of this.rail.getViews()) {
+      this.screen.key(key, () => this.goToView(id));
     }
 
     // History works from panels too (that's how you get back from a followed link); the router
@@ -299,10 +287,25 @@ export class App {
     });
   }
 
-  private cycleView(dir: 1 | -1): void {
-    if (!this.canSwitchView()) return;
-    const at = VIEW_ORDER.indexOf(this.router.activeView());
-    this.router.switchTo(VIEW_ORDER[(at + dir + VIEW_ORDER.length) % VIEW_ORDER.length]);
+  private walkRail(dir: 1 | -1): void {
+    const stop = this.rail.nextStop(dir);
+    if (stop.kind === 'view') this.goToView(stop.view);
+    else this.goToStack(stop.stackId, false);
+  }
+
+  /** A view's own row in the rail: its key, a click, or Tab landing on it. */
+  private goToView(view: ViewId): void {
+    if (!this.canSwitchView() || !this.router.switchTo(view)) return;
+    this.rail.setActiveStack(null);
+    this.render();
+  }
+
+  /** A stack's row in the rail. A click opens the stack; Tab is passing through, so leaves it closed. */
+  private goToStack(stackId: string, expand: boolean): void {
+    if (!this.canSwitchView() || !this.router.switchTo('stacks')) return;
+    this.stacksTab.jumpToStack(stackId, expand);
+    this.rail.setActiveStack(stackId);
+    this.render();
   }
 
   private canSwitchView(): boolean {
@@ -668,6 +671,7 @@ export class App {
   private handleResize(): void {
     for (const tab of Object.values(this.tabs)) tab.redraw();
     this.topBar.render();
+    this.rail.render();
     this.footer.render();
     this.render();
   }

@@ -71,7 +71,7 @@ const HINTS: Record<FooterContext, Hint[]> = {
   global: [
     { key: '↑↓', verb: 'nav' },
     { key: '↵', verb: 'select' },
-    { key: '1-6', verb: 'view' },
+    { key: '0-5', verb: 'view' },
     FILTER,
     BACK,
     HELP,
@@ -118,7 +118,7 @@ const HINTS: Record<FooterContext, Hint[]> = {
   ],
   'containers-empty': [
     { key: '↑↓', verb: 'nav' },
-    { key: '1-6', verb: 'view' },
+    { key: '0-5', verb: 'view' },
     FILTER,
     BACK,
     HELP,

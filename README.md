@@ -52,7 +52,7 @@ dockza
 - **Back / forward** — `[` and `]` walk through the screens you visited, links followed included.
 - **Streaming log viewer** with follow mode, scrollback cap, and color-coded stdout/stderr.
 - **Filter as you type** — press `/` on any list and it narrows with every key, ignoring case: stacks by stack or service, containers by name, image, ID or project, images by repository, tag or ID, volumes and networks by name or driver. `↑ ↓` walk the matches while you type, `Enter` keeps the filter for the list's own keys, `Esc` clears it.
-- **Side rail navigation** — `1`–`6` or `Tab` cycles views; click a live stack to jump to it.
+- **Side rail navigation** — `1`–`5` jump to a view, `0` to Cleanup, and `Tab` walks down the rail, stopping on each stack; click a live stack to jump to it.
 - **Help overlay** — press `h` anywhere (except in a confirm dialog or while typing a filter) to toggle the key-binding reference.
 - **Shell into containers** — `x` opens an external terminal `exec`'d into the selected container (macOS Terminal, Windows Terminal, common Linux emulators).
 - **Honors `DOCKER_HOST`** — works with rootless Docker, podman, and remote daemons.
@@ -92,8 +92,9 @@ Over SSH, or when none of those tools works, dockza falls back to an OSC 52 esca
 
 | Key | Action |
 |-----|--------|
-| `1` – `6` | Jump to Stacks / Containers / Images / Volumes / Networks / Cleanup |
-| `Tab` / `Shift+Tab` | Cycle views (in a detail panel: move between its sections) |
+| `1` – `5` | Jump to Stacks / Containers / Images / Volumes / Networks |
+| `0` | Jump to Cleanup |
+| `Tab` / `Shift+Tab` | Walk the side rail: the views, each stack listed there, then Cleanup (in a detail panel: move between its sections) |
 | `[` / `]` | Back / forward through the screens you visited (also `Alt+←` / `Alt+→` where the terminal sends them) |
 | `h` | Toggle help overlay |
 | `q` / `Ctrl+C` | Quit |
@@ -272,7 +273,7 @@ Containers and stacks offer the choices under [Stopping and removing](#stopping-
 
 ### Cleanup
 
-`6` opens a view that starts from the disk: what could go to get the most space back, largest first.
+`0` opens a view that starts from the disk: what could go to get the most space back, largest first.
 
 | Group | What's in it |
 |-------|--------------|

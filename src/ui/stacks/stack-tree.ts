@@ -258,8 +258,8 @@ export class StackTree {
     }
   }
 
-  jumpToStack(stackId: string): void {
-    this.expanded.add(stackId);
+  jumpToStack(stackId: string, expand = true): void {
+    if (expand) this.expanded.add(stackId);
     this.rebuild({ preserveSelection: false });
     const idx = this.rows.findIndex((r) => r.kind === 'stack-header' && r.stackId === stackId);
     if (idx >= 0) {

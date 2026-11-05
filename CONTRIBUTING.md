@@ -46,7 +46,7 @@ src/
     mark-keys.ts          Space, `a` and Esc on a list, its gutter and its `N marked`.
     top-bar.ts            One-row header (socket, version, counters, stats).
     footer.ts             One-row context-aware key hints + last-refresh ticker.
-    side-rail.ts          28-col left rail: views + live stacks.
+    side-rail.ts          28-col left rail: views, live stacks, then Cleanup in its own section. Tab walks its rows.
     help-overlay.ts       Help modal toggled with `h`.
     copy-menu.ts          `y` "Copy to clipboard" popup, shared by any view that offers copies.
     detail/               DetailPanel (the scrollable panel every detail view lives in), the

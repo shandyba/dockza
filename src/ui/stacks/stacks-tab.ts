@@ -257,9 +257,17 @@ export class StacksTab implements ViewTab {
     return this.marks.size > 0 ? markedHints(hints, this.marks.size, filtered) : hints;
   }
 
-  jumpToStack(stackId: string): void {
+  /** Puts the cursor on a stack's header and opens it, or with `expand` off leaves it as it is. */
+  jumpToStack(stackId: string, expand = true): void {
     if (this.tree.hiddenByFilter(`s:${stackId}`)) this.filterBar.clear();
-    this.tree.jumpToStack(stackId);
+    this.tree.jumpToStack(stackId, expand);
+  }
+
+  /** The stack the cursor is in: on its header, or on one of its services. */
+  selectedStackId(): string | null {
+    const sel = this.tree.getSelected();
+    if (!sel) return null;
+    return sel.kind === 'stack' ? sel.stack.id : sel.stackId;
   }
 
   getAggregateStats(): { cpuPercent: number; memUsageMB: number } {
