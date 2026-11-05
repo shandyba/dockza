@@ -7,6 +7,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-11-05
+
+### Changed
+
+- **Cleanup moved from `6` to `0`.** It now has its own section under the stacks in the side rail, since it isn't a kind of Docker object; `1`–`5` still jump to the other views.
+
+### Added
+
+- **`Tab` walks the whole side rail.** It steps through the views, then each stack listed there, then Cleanup, without opening the stack; `Shift+Tab` goes back. The rail marks the stack you're on and follows the cursor as it moves between stacks.
+
 ## [0.5.0] - 2026-11-05
 
 ### Changed
@@ -328,7 +338,8 @@ First public release on npm, as `docktui`.
 
 Releases 0.1.0 and 0.1.1 predate the fork and live in the upstream repository.
 
-[Unreleased]: https://github.com/shandyba/dockza/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/shandyba/dockza/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/shandyba/dockza/releases/tag/v0.5.1
 [0.5.0]: https://github.com/shandyba/dockza/releases/tag/v0.5.0
 [0.4.0]: https://github.com/shandyba/dockza/releases/tag/v0.4.0
 [0.3.3]: https://github.com/shandyba/dockza/releases/tag/v0.3.3
