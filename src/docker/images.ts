@@ -30,6 +30,8 @@ export function toImageInfo(raw: Dockerode.ImageInfo): ImageInfo {
     tag,
     sizeMB: raw.Size / 1024 / 1024,
     created: new Date(raw.Created * 1000),
+    // Attestations are manifests too, but nothing runs one.
+    manifests: (raw.Manifests ?? []).filter((m) => m.Kind === 'image').map((m) => m.ID),
     users: [],
     inUse: false,
     supersededBy: [],
@@ -121,7 +123,9 @@ export function readImageLayers(id: string): Promise<ImageLayers> {
 
 export async function listImages(): Promise<ImageInfo[]> {
   try {
-    const rawImages = await dockerode.listImages({ all: false });
+    // `manifests` is what ties a container to its image on the containerd store; a daemon older than
+    // API 1.47 ignores it, and the classic store has none to list.
+    const rawImages = await dockerode.listImages({ all: false, manifests: true });
     return rawImages
       .map(toImageInfo)
       .sort((a, b) => (a.tags[0] ?? UNTAGGED).localeCompare(b.tags[0] ?? UNTAGGED));

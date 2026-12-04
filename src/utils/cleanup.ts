@@ -23,6 +23,7 @@ import {
   hiddenOnNetworks,
   NOTHING_GOING,
   reclaim,
+  uncountedNote,
   usedBytes,
   type Going,
   type Reclaim,
@@ -115,6 +116,10 @@ interface Classifier {
 
 type RowBody = Omit<CleanupRow, 'alone'>;
 
+/** Held by what only df knows of: hidden containers, by name, or else `more` it counts but can't name. */
+const heldReason = (seen: DiskContainer[], more: number): string | null =>
+  seen.length > 0 ? hiddenNote(seen) : more > 0 ? uncountedNote(more) : null;
+
 function imageRow({ world, model, hidden }: Classifier, img: ImageInfo): RowBody {
   const disk = model.images.get(img.id);
   const name = imageLabel(img);
@@ -134,10 +139,7 @@ function imageRow({ world, model, hidden }: Classifier, img: ImageInfo): RowBody
   };
   const seen = hidden.filter((c) => c.imageId === img.id);
   const users = uniqueUsers(img.users);
-  const reason =
-    seen.length > 0 || (disk?.containers ?? 0) > users.length
-      ? hiddenNote(seen)
-      : blockedReason(users, world);
+  const reason = heldReason(seen, (disk?.containers ?? 0) - users.length) ?? blockedReason(users, world);
   if (reason) {
     return { ...base, group: 'inUse', section: 'Images', note: reason, reason, rebuild: false };
   }
@@ -178,8 +180,7 @@ function volumeRow({ world, model, hidden }: Classifier, vol: VolumeInfo): RowBo
   };
   const seen = hidden.filter((c) => c.volumes.includes(vol.name));
   const users = uniqueUsers(vol.users);
-  const reason =
-    seen.length > 0 || (disk?.refCount ?? 0) > users.length ? hiddenNote(seen) : blockedReason(users, world);
+  const reason = heldReason(seen, (disk?.refCount ?? 0) - users.length) ?? blockedReason(users, world);
   if (reason) {
     return {
       ...base,

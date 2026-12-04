@@ -52,6 +52,15 @@ describe('toImageInfo', () => {
     expect(info.created.getTime()).toBe(1_700_000_000_000);
   });
 
+  it('lists its platform manifests, not its attestations, and none on the classic store', () => {
+    const manifest = (ID: string, Kind: 'image' | 'attestation') => ({ ID, Kind }) as any;
+    const info = toImageInfo(
+      rawImage({ Manifests: [manifest('sha256:arm', 'image'), manifest('sha256:att', 'attestation')] }),
+    );
+    expect(info.manifests).toEqual(['sha256:arm']);
+    expect(toImageInfo(rawImage()).manifests).toEqual([]);
+  });
+
   it('starts with no users: App joins them in from the container listing', () => {
     const info = toImageInfo(rawImage({ Containers: 2 }));
     expect(info.users).toEqual([]);

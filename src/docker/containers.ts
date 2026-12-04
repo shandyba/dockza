@@ -95,8 +95,13 @@ function volumesFromTargets(entries: unknown): string[] {
     .filter((e) => e !== '');
 }
 
+/** What the list payload holds beyond the dockerode types: the containerd store's platform manifest. */
+type RawContainer = Dockerode.ContainerInfo & {
+  ImageManifestDescriptor?: { digest?: string } | null;
+};
+
 export function toContainerInfo(
-  raw: Dockerode.ContainerInfo,
+  raw: RawContainer,
   inspected: Dockerode.ContainerInspectInfo | null,
 ): ContainerInfo {
   const name = (raw.Names?.[0] ?? raw.Id).replace(/^\//, '');
@@ -128,6 +133,7 @@ export function toContainerInfo(
   const labels = raw.Labels ?? {};
   const compose = composeInfo(labels);
   const networkMode = sharedNetworkMode(raw.HostConfig?.NetworkMode ?? inspected?.HostConfig?.NetworkMode);
+  const imageManifest = raw.ImageManifestDescriptor?.digest;
 
   // Inspect's mounts first: the list payload leaves an anonymous volume's Source empty. Both come
   // from a Go map, so their order changes between calls — sort, or the rows reshuffle every poll.
@@ -142,6 +148,7 @@ export function toContainerInfo(
     imageId: raw.ImageID ?? '',
     // The list's `Image` turns into an ID once its name resolves to another image; inspect keeps it.
     imageName: inspected?.Config?.Image || raw.Image,
+    ...(imageManifest ? { imageManifest } : {}),
     status,
     exitCode: inspected?.State?.ExitCode ?? 0,
     uptime,

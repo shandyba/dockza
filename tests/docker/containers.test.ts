@@ -192,6 +192,15 @@ describe('toContainerInfo', () => {
     expect(info.imageName).toBe('postgres:18');
   });
 
+  it('reads the platform manifest it runs, where the containerd store gives one', () => {
+    const raw = { ...rawContainer(), ImageManifestDescriptor: { digest: 'sha256:515ccb' } };
+    expect(toContainerInfo(raw, null).imageManifest).toBe('sha256:515ccb');
+    expect(toContainerInfo(rawContainer(), null)).not.toHaveProperty('imageManifest');
+    expect(toContainerInfo({ ...rawContainer(), ImageManifestDescriptor: null }, null)).not.toHaveProperty(
+      'imageManifest',
+    );
+  });
+
   it('names the image as listed when there is no inspect', () => {
     expect(toContainerInfo(rawContainer({ Image: 'nginx:latest' }), null).imageName).toBe('nginx:latest');
   });

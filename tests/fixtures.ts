@@ -38,6 +38,7 @@ export function makeImage(id: string, tags: string[], extra: Partial<ImageInfo> 
     tag: first.slice(at + 1),
     sizeMB: 100,
     created: new Date(0),
+    manifests: [],
     users: [],
     inUse: false,
     supersededBy: [],

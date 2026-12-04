@@ -31,8 +31,9 @@ src/
                           (what a deletion takes along, and what stops it), disk-usage (what a set
                           of objects frees), cleanup (each object's group, and what a pick removes),
                           cleanup-tree (the Cleanup view's rows), and the joins App applies across
-                          listings: volume-users, image-users, network-users, outdated,
-                          orphans, container-links, provenance.
+                          listings: container-images (the listed image each container runs),
+                          volume-users, image-users, network-users, outdated, orphans,
+                          container-links, provenance.
   ui/                     neo-blessed widgets.
     app.ts                Screen, polling loop, global keys; wires the tabs to the router.
     router.ts             Every navigation (views, panels, links, back / forward) and its history.

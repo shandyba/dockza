@@ -17,6 +17,7 @@ import type {
 } from '@models/docker';
 import type { ResourceRef, ViewId } from '@models/nav';
 import { classifyCleanup, type CleanupReport } from '@utils/cleanup';
+import { resolveImageIds } from '@utils/container-images';
 import { withLinks } from '@utils/container-links';
 import { diskModel, reclaimLabel, withVolumeSizes } from '@utils/disk-usage';
 import { errorMessage } from '@utils/format';
@@ -496,7 +497,8 @@ export class App {
 
   /** The containers joined with the other listings, to the views that list them. */
   private pushContainers(): void {
-    this.containers = withLinks(markOutdated(this.listed, this.images ?? []));
+    const images = this.images ?? [];
+    this.containers = withLinks(markOutdated(resolveImageIds(this.listed, images), images));
     this.stacks = groupIntoStacks(this.containers);
     this.stacksTab.setData(this.containers, this.stacks);
     this.containersTab.setData(this.containers);

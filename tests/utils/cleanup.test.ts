@@ -125,11 +125,22 @@ describe('classifyCleanup: images', () => {
     });
   });
 
-  it("df counting more users than are listed holds it, even when it can't say who", () => {
+  it("df counting more users than are listed holds it, and says only that when it can't say who", () => {
     const r = report(world({ images: [makeImage('sha256:i', ['a:1'])] }), {
       images: [{ id: 'sha256:i', parentId: '', sizeBytes: 1, sharedBytes: 0, containers: 1 }],
     });
-    expect(rowFor(r, key).reason).toBe('in use by a container hidden from the listing');
+    expect(rowFor(r, key)).toMatchObject({
+      group: 'inUse',
+      reason: 'the daemon counts 1 more container using it than the listing shows',
+    });
+    const c = stopped({ id: 'c', name: 'old', imageId: 'sha256:i' });
+    const twoMore = report(
+      world({ containers: [c], images: [makeImage('sha256:i', ['a:1'], { users: [user(c)] })] }),
+      { images: [{ id: 'sha256:i', parentId: '', sizeBytes: 1, sharedBytes: 0, containers: 3 }] },
+    );
+    expect(rowFor(twoMore, key).reason).toBe(
+      'the daemon counts 2 more containers using it than the listing shows',
+    );
   });
 
   it.each<[ImageLayers['recover'], string, boolean]>([
@@ -191,7 +202,9 @@ describe('classifyCleanup: volumes', () => {
     const counted = report(world({ volumes: [makeVolume('db')] }), {
       volumes: [{ name: 'db', sizeBytes: 5, refCount: 1 }],
     });
-    expect(rowFor(counted, 'v:db').reason).toBe('in use by a container hidden from the listing');
+    expect(rowFor(counted, 'v:db').reason).toBe(
+      'the daemon counts 1 more container using it than the listing shows',
+    );
   });
 
   it("says when it knows nothing of its size, and doesn't count it as zero", () => {

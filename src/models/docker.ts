@@ -86,8 +86,14 @@ export interface ContainerInfo {
   name: string;
   /** As listed: the name it was created from, or an ID once that name moved to another image. */
   image: string;
-  /** The exact image it runs. */
+  /**
+   * The exact image it runs. On the containerd store that is first the image index it was created
+   * from, which a rebuild can replace while the platform manifest stays: App puts the listed image
+   * holding that manifest in its place (`resolveImageIds`).
+   */
   imageId: string;
+  /** The platform manifest it runs (`ImageManifestDescriptor`). The containerd store only. */
+  imageManifest?: string;
   /** The name it was created from, always (inspect's `Config.Image`): which tag it follows. */
   imageName: string;
   status: ContainerStatus;
@@ -125,6 +131,8 @@ export interface ImageInfo {
   tag: string;
   sizeMB: number;
   created: Date;
+  /** The platform manifests it holds, by digest. Empty on the classic store, which lists none. */
+  manifests: string[];
   /** Containers created from it, running or stopped. Joined in by App from the container listing. */
   users: ImageUser[];
   inUse: boolean;

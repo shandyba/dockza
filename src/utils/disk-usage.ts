@@ -6,7 +6,7 @@ import type {
   ImageLayers,
   VolumeInfo,
 } from '@models/docker';
-import { humanBytes, nameList } from '@utils/format';
+import { humanBytes, nameList, plural } from '@utils/format';
 
 /** Each volume's size, as `/system/df` says. Without one yet, they stay as listed. */
 export function withVolumeSizes(volumes: VolumeInfo[], usage: DiskUsage | null): VolumeInfo[] {
@@ -40,11 +40,17 @@ export function hiddenOnNetworks(
   return on;
 }
 
-/** What holds something when all that holds it is hidden from the listing. */
+/** What holds something when all that holds it is hidden from the listing, by name. */
 export const hiddenNote = (hidden: DiskContainer[]): string =>
-  hidden.length > 0
-    ? `in use by ${nameList(hidden.map((c) => c.name))}, hidden from the listing`
-    : 'in use by a container hidden from the listing';
+  `in use by ${nameList(hidden.map((c) => c.name))}, hidden from the listing`;
+
+/**
+ * What holds something when df counts `more` containers using it than are known, and can't say
+ * which. Not that they're hidden: one listed but not joined to it counts the same, and so does one
+ * created between the listing and df.
+ */
+export const uncountedNote = (more: number): string =>
+  `the daemon counts ${plural(more, 'more container')} using it than the listing shows`;
 
 /** A layer's bytes as this image's history says: `layers` and `sizes` row for row. */
 function historyOf({ layers, sizes }: ImageLayers): Map<string, number> | null {
