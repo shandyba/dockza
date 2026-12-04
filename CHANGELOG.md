@@ -7,6 +7,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-05
+
+### Fixed
+
+- **A rebuilt image could look unused while a container still ran it** — since 0.3.1, on Docker's containerd image store. The container was also marked `↑` outdated; dockza now matches it to its image by platform manifest.
+- **Cleanup blamed a hidden container it couldn't name** — since 0.5.0. When the daemon counts more containers using an image or volume than the listing shows, the reason now says just that.
+
 ## [0.5.1] - 2026-11-05
 
 ### Changed
@@ -338,7 +345,8 @@ First public release on npm, as `docktui`.
 
 Releases 0.1.0 and 0.1.1 predate the fork and live in the upstream repository.
 
-[Unreleased]: https://github.com/shandyba/dockza/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/shandyba/dockza/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/shandyba/dockza/releases/tag/v0.5.2
 [0.5.1]: https://github.com/shandyba/dockza/releases/tag/v0.5.1
 [0.5.0]: https://github.com/shandyba/dockza/releases/tag/v0.5.0
 [0.4.0]: https://github.com/shandyba/dockza/releases/tag/v0.4.0
